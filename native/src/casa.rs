@@ -1154,6 +1154,9 @@ pub struct Cat {
     pub def_on: f64,
     /// Arqueiro: carregando a flecha (segundos segurando).
     pub charge: Option<f64>,
+    /// Última direção para onde o jogador mandou andar (ou bateu), de
+    /// tamanho 1: sem mira nenhuma, o golpe sai para lá.
+    last_dir: (f64, f64),
     /// Botões no quadro anterior (para ver o aperto).
     prev_aim: bool,
     prev_guard: bool,
@@ -1339,9 +1342,12 @@ pub struct Input {
     pub aim_dir: Option<(f64, f64)>,
     /// Segurando o botão de bater (o arqueiro carrega a flecha).
     pub attack_held: bool,
-    /// Para onde o mouse (ou o analógico direito) aponta, relativo ao gato:
-    /// o gato olha para lá e bate para lá.
+    /// Para onde o mouse aponta, relativo ao gato (o gato olha para lá e
+    /// bate para lá); com o controle (`pad`), a direção do analógico.
     pub look: Option<(f64, f64)>,
+    /// `look` veio do controle: é só uma direção (tamanho até 1), não a
+    /// posição do mouse.
+    pub pad: bool,
     /// Segurando Espaço (ou A): lá no alto, a direção move a câmera.
     pub look_hold: bool,
     /// Analógico direito do controle (lá no alto também move a câmera).
@@ -1472,6 +1478,7 @@ impl Cat {
             def_cool: 0.0,
             def_on: 0.0,
             charge: None,
+            last_dir: (1.0, 0.0),
             prev_aim: false,
             prev_guard: false,
             dash: 0.0,
@@ -1790,9 +1797,9 @@ impl Cat {
             self.step_swim(room, inp, mag, dt);
             return;
         }
-        // O mouse só vira o gato no clique (bater ou atirar): andando, ele
-        // olha para onde anda.
-        let look = inp.look.filter(|l| l.0.abs() > 1.5);
+        if mag > 0.2 {
+            self.last_dir = (inp.dx / mag, inp.dy / mag);
+        }
         self.looking = false;
         if self.pao > 0.0 {
             // Pãozinho: parado e invulnerável; no fim, a onda de choque.
@@ -1829,7 +1836,7 @@ impl Cat {
             } else if self.atk_queued && p >= CHAIN_AT {
                 // Emenda o próximo golpe do combo.
                 self.atk_queued = false;
-                self.start_attack(room, inp, mag, look, self.combo + 1);
+                self.start_attack(room, inp, mag, self.combo + 1);
                 self.step_attack(room, dt);
                 return;
             } else {
@@ -1935,7 +1942,7 @@ impl Cat {
                     } else {
                         0
                     };
-                    self.start_attack(room, inp, mag, look, next);
+                    self.start_attack(room, inp, mag, next);
                     self.step_attack(room, dt);
                     return;
                 }
@@ -2087,18 +2094,18 @@ impl Cat {
         room: &Room,
         inp: &Input,
         mag: f64,
-        look: Option<(f64, f64)>,
         combo: u8,
     ) {
         self.ready(room);
-        let d = look
-            .or(inp.look)
-            .map(|l| (l.0, l.1 + 12.0))
-            .filter(|l| l.0.hypot(l.1) > 2.0)
+        // Mouse (da altura da boca) ou analógico; sem mira, para onde anda
+        // ou andou por último.
+        let d = self
+            .mira(inp, 12.0)
             .or_else(|| (mag > 0.2).then(|| (inp.dx, inp.dy)))
-            .unwrap_or((self.face as f64, 0.0));
-        let n = d.0.hypot(d.1);
+            .unwrap_or_else(|| self.frente());
+        let n = d.0.hypot(d.1).max(1e-9);
         self.atk_dir = (d.0 / n, d.1 / n);
+        self.last_dir = self.atk_dir;
         if self.atk_dir.0.abs() > 0.15 {
             self.face = self.atk_dir.0.signum() as i32;
         }
@@ -2297,17 +2304,39 @@ impl Cat {
         }
     }
 
-    /// Direção da mira: o mouse (da altura da boca), para onde anda, ou a
-    /// frente.
+    /// Para onde o jogador mira agora: o mouse (relativo ao gato, `dz`
+    /// mais para baixo para sair da altura da boca), ou a direção do
+    /// controle (analógico direito, ou o esquerdo). None = sem mira.
+    fn mira(&self, inp: &Input, dz: f64) -> Option<(f64, f64)> {
+        let l = inp.look?;
+        if inp.pad {
+            (l.0.hypot(l.1) > 0.2).then_some(l)
+        } else {
+            let d = (l.0, l.1 + dz);
+            (d.0.hypot(d.1) > 2.0).then_some(d)
+        }
+    }
+
+    /// A frente sem mira: a última direção em que andou (se ainda é para o
+    /// lado em que ele olha), ou reto para o lado.
+    fn frente(&self) -> (f64, f64) {
+        if self.last_dir.0 * self.face as f64 >= 0.0 {
+            self.last_dir
+        } else {
+            (self.face as f64, 0.0)
+        }
+    }
+
+    /// Direção da mira: o mouse (da altura da boca) ou o analógico, para
+    /// onde anda, ou a frente.
     fn aim_toward(&self, inp: &Input, mag: f64) -> (f64, f64) {
         let (_, mz) = self.mouth();
         let d = inp
             .aim_dir
             .filter(|d| d.0.hypot(d.1) > 0.5)
-            .or_else(|| inp.look.map(|l| (l.0, l.1 + mz)))
-            .filter(|d| d.0.hypot(d.1) > 2.0)
+            .or_else(|| self.mira(inp, mz))
             .or_else(|| (mag > 0.2).then(|| (inp.dx, inp.dy)))
-            .unwrap_or((self.face as f64, 0.0));
+            .unwrap_or_else(|| self.frente());
         let n = d.0.hypot(d.1).max(1e-9);
         (d.0 / n, d.1 / n)
     }
@@ -2315,9 +2344,17 @@ impl Cat {
     /// Onde o mouse está no chão (para as habilidades de área), ou um pouco
     /// à frente.
     fn target(&self, inp: &Input) -> (f64, f64) {
-        match inp.look.filter(|l| l.0.hypot(l.1) > 2.0) {
+        match self.mira(inp, 0.0) {
+            // Controle: um pouco à frente, para onde o analógico aponta.
+            Some((dx, dy)) if inp.pad => {
+                let n = dx.hypot(dy).max(1e-9);
+                (self.x + dx / n * 60.0, self.y + dy / n * 60.0)
+            }
             Some((dx, dy)) => (self.x + dx, self.y + dy),
-            None => (self.x + self.face as f64 * 60.0, self.y),
+            None => {
+                let (fx, fy) = self.frente();
+                (self.x + fx * 60.0, self.y + fy * 60.0)
+            }
         }
     }
 
@@ -2544,10 +2581,11 @@ impl Cat {
         self.face = face;
     }
 
-    /// Vira na hora para o mouse (ou o analógico direito), se ele estiver
-    /// de um lado do gato. Devolve se virou para ele.
+    /// Vira na hora para o mouse (ou o analógico), se ele estiver de um
+    /// lado do gato. Devolve se virou para ele.
     fn face_look(&mut self, inp: &Input) -> bool {
-        match inp.look.filter(|l| l.0.abs() > 1.5) {
+        let lado = if inp.pad { 0.2 } else { 1.5 };
+        match self.mira(inp, 0.0).filter(|l| l.0.abs() > lado) {
             Some(l) => {
                 self.face = l.0.signum() as i32;
                 true
