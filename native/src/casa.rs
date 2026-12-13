@@ -801,7 +801,8 @@ impl Room {
             }
         };
         for o in &self.objs {
-            if o.flat || o.h < CLIMB_MIN {
+            // A torre dos sapos magos se sobe por dentro.
+            if o.flat || o.h < CLIMB_MIN || o.name == crate::torre::PECA_TORRE {
                 continue;
             }
             let Some((x0, y0, x1, y1)) = o.foot else {
@@ -1319,6 +1320,8 @@ pub struct Pedra {
     pub do_gato: bool,
     /// O último golpe de espada que rebateu (um por golpe).
     pub swing: u32,
+    /// Bola de magia do sapo mago (mais devagar, brilha) em vez de pedra.
+    pub magia: bool,
 }
 
 /// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
@@ -2878,6 +2881,21 @@ pub fn render_world(house: &House, look: &Look, out: &mut Vec<u32>) {
     sprites.extend(povo_sprites(house, look.scale));
     let blink = house.hit_cool > 0.0 && (house.hit_cool * 14.0) as i64 % 2 == 1;
     let cat = (!blink).then_some(&house.cat);
+    if house.place() == crate::torre::TOPO {
+        // A varanda do topo da torre: a vista do reino atrás da mureta,
+        // com o céu e as luzes da hora.
+        let view = house.view();
+        let v = crate::torre::vista(
+            &house.room.bg,
+            house.cam_x(),
+            view,
+            crate::tempo::hora(),
+            house.fx_clock,
+        );
+        render_view_fundo(&house.room, cat, look, view, &mut sprites, Some(&v.px), out);
+        crate::torre::tinge(&v, out);
+        return;
+    }
     render_view_with(&house.room, cat, look, house.view(), &mut sprites, out);
 }
 
@@ -2950,6 +2968,20 @@ pub fn render_view_with(
     sprites: &mut [Sprite],
     out: &mut Vec<u32>,
 ) {
+    render_view_fundo(room, cat, look, view, sprites, None, out);
+}
+
+/// Como `render_view_with`, com uma imagem (do tamanho da câmera) que
+/// aparece onde o fundo do mapa é transparente: a vista do topo da torre.
+pub fn render_view_fundo(
+    room: &Room,
+    cat: Option<&Cat>,
+    look: &Look,
+    view: (i32, i32, i32, i32),
+    sprites: &mut [Sprite],
+    fundo: Option<&[u32]>,
+    out: &mut Vec<u32>,
+) {
     sprites.sort_by_key(|s| s.depth);
     let mut next_sprite = 0;
     let (vx, vy, w, h) = view;
@@ -2970,6 +3002,16 @@ pub fn render_view_with(
             vy + y,
             &mut out[(y * w) as usize..((y + 1) * w) as usize],
         );
+    }
+    if let Some(f) = fundo {
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                if room.bg.at(vx + x, vy + y) == 0 {
+                    out[i] = f[i];
+                }
+            }
+        }
     }
     let put = |out: &mut Vec<u32>, x: i32, y: i32, c: u32| {
         let (x, y) = (x - vx, y - vy);
@@ -3463,7 +3505,15 @@ impl House {
             return Self::room_data_do_disco(name, true)
                 .or_else(|| Some((crate::esgoto::sala(), None)));
         }
+        // Os andares e o topo da torre dos sapos magos vêm embutidos.
+        if crate::torre::e_da_torre(name) {
+            return crate::torre::sala(name).map(|d| (d, None));
+        }
         let (data, w) = Self::room_data_do_disco(name, exact)?;
+        // O pântano ganha a torre na ilhota da lagoa (e os sapos magos).
+        if data.name == "pantano" {
+            return Some((crate::torre::com_torre(data), w));
+        }
         // A cidade ganha as entradas do esgoto (bueiros, alçapão, poço...).
         if data.name == CITY {
             return Some((crate::esgoto::com_entradas(data), w));
@@ -3493,6 +3543,9 @@ impl House {
     pub fn map_exists(name: &str) -> bool {
         if name == crate::esgoto::NOME {
             return true;
+        }
+        if crate::torre::e_da_torre(name) {
+            return crate::torre::sala(name).is_some();
         }
         #[cfg(feature = "mapas-ao-vivo")]
         if ao_vivo::folder().is_some() {
@@ -4205,6 +4258,13 @@ impl House {
             .points
             .iter()
             .filter_map(|&(n, x, y)| {
+                // Sapo mago de sentinela na sacada da torre (o número é a
+                // altura da sacada): fica lá em cima, sem andar.
+                if let Some(alto) = n.strip_prefix("sentinela_mago_").and_then(|a| a.parse::<f64>().ok()) {
+                    let mut m = crate::monstros::Mob::new(Kind::SapoMago, x as f64, y as f64);
+                    m.alto = alto;
+                    return Some(m);
+                }
                 let k = Kind::from_point(n)
                     .or_else(|| (n == "m_seixo").then(|| Kind::seixo_do_mapa(nome)))
                     .filter(|k| !floresta || k.regiao() == "Floresta")
@@ -4225,7 +4285,9 @@ impl House {
             })
             .collect();
         let tinha_seixo = self.mobs.iter().any(|m| m.kind.is_seixo());
-        if self.mobs.is_empty() {
+        // Os sapos magos da torre não contam: o pântano ganha os dele
+        // espalhados do mesmo jeito.
+        if self.mobs.iter().all(|m| m.kind.is_mago()) {
             if let Some(kinds) = Kind::da_regiao(self.room.data.name) {
                 self.espalha_monstros(&kinds);
             }
@@ -4233,6 +4295,14 @@ impl House {
         if !tinha_seixo && Self::tem_seixo(nome) {
             self.espalha_seixos(Kind::seixo_do_mapa(nome));
         }
+    }
+
+    /// Quantos sapos magos (da torre) tem no mapa.
+    fn magos(&self) -> usize {
+        self.mobs
+            .iter()
+            .filter(|m| m.kind.is_mago())
+            .count()
     }
 
     /// Mapas onde o Seixo mora (na água que tiverem; o deserto sem água,
@@ -4319,16 +4389,23 @@ impl House {
     fn step_pedras(&mut self, dt: f64) {
         for m in &mut self.mobs {
             if let Some((x, y, z, (dx, dy))) = m.cuspe.take() {
+                let magia = m.kind.is_mago();
+                let (vel, alcance) = if magia {
+                    (crate::monstros::MAGIA_VEL, crate::monstros::MAGO_ALCANCE)
+                } else {
+                    (crate::monstros::PEDRA_VEL, crate::monstros::SEIXO_ALCANCE)
+                };
                 self.pedras.push(Pedra {
                     x,
                     y,
                     z,
-                    vx: dx * crate::monstros::PEDRA_VEL,
-                    vy: dy * crate::monstros::PEDRA_VEL,
-                    life: crate::monstros::SEIXO_ALCANCE * 1.6 / crate::monstros::PEDRA_VEL,
-                    cor: m.kind.cor_pedra(),
+                    vx: dx * vel,
+                    vy: dy * vel,
+                    life: alcance * 1.6 / vel,
+                    cor: if magia { (0xc8a8ff, 0x8a6ad8) } else { m.kind.cor_pedra() },
                     do_gato: false,
                     swing: 0,
+                    magia,
                 });
             }
         }
@@ -4341,6 +4418,11 @@ impl House {
         while i < self.pedras.len() {
             let p = &mut self.pedras[i];
             p.life -= dt;
+            // A magia que vem do alto (da sacada) vai descendo até a
+            // altura do gato.
+            if p.magia && p.z > 12.0 {
+                p.z = (p.z - 60.0 * dt).max(12.0);
+            }
             let (nx, ny) = (p.x + p.vx * dt, p.y + p.vy * dt);
             let mut fim = p.life <= 0.0;
             if self.room.blocks_point(nx, ny) {
@@ -4372,7 +4454,11 @@ impl House {
                     p.do_gato = true;
                     p.vx = -p.vx * 1.6;
                     p.vy = -p.vy * 1.6;
-                    p.life = crate::monstros::SEIXO_ALCANCE * 1.6 / crate::monstros::PEDRA_VEL;
+                    p.life = if p.magia {
+                        crate::monstros::MAGO_ALCANCE * 2.0 / crate::monstros::MAGIA_VEL
+                    } else {
+                        crate::monstros::SEIXO_ALCANCE * 1.6 / crate::monstros::PEDRA_VEL
+                    };
                     let dir = (p.vx, p.vy);
                     self.impact(px, py - pz, dir, false, false);
                     i += 1;
@@ -4397,6 +4483,11 @@ impl House {
                 let dano = 2.0 * crate::monstros::HP_POR_GOLPE / 2.0;
                 let ok = if self.mobs[j].kind.is_seixo() {
                     self.mobs[j].pedrada(px, py, dano)
+                } else if self.pedras[i].magia && self.mobs[j].kind == crate::monstros::Kind::SapoMago {
+                    // A própria magia de volta: derruba o sapo mago de uma
+                    // vez (até o da sacada).
+                    self.mobs[j].inv = 0.0;
+                    self.mobs[j].hit_for(px, py, 60.0, 99.0)
                 } else {
                     self.mobs[j].inv = 0.0;
                     self.mobs[j].hit_for(px, py, 100.0, dano)
@@ -4424,7 +4515,7 @@ impl House {
     fn espalha_monstros(&mut self, kinds: &[crate::monstros::Kind; 4]) {
         let d = self.room.data;
         let area = (d.w * d.h) as f64;
-        let n = ((area / 60_000.0).round() as usize).clamp(5, 18);
+        let n = ((area / 60_000.0).round() as usize).clamp(5, 18) + self.magos();
         let longe: Vec<(f64, f64)> = d
             .points
             .iter()
@@ -4535,6 +4626,24 @@ impl House {
             });
         }
         v
+    }
+
+    /// Na varanda do topo da torre o gato dá a volta: passou de uma ponta,
+    /// aparece na outra, e a câmera vai junto (a vista emenda sem costura).
+    fn da_a_volta(&mut self) {
+        if self.room.data.name != crate::torre::TOPO {
+            return;
+        }
+        let d = crate::torre::da_a_volta(self.cat.x);
+        if d != 0.0 {
+            self.cat.x += d;
+            self.cam.0 += d;
+        }
+    }
+
+    /// A esquerda da câmera (sem arredondar), para a vista do topo.
+    pub fn cam_x(&self) -> f64 {
+        self.cam.0
     }
 
     /// O gato (controlado) entrou numa passagem: vai para o outro mapa. Se
@@ -4946,7 +5055,11 @@ impl House {
     /// corredor e do hall, e fora da caverna (que já é escura).
     pub fn ao_ar_livre(&self) -> bool {
         let n = self.room.data.name;
-        self.in_city() && !self.dark() && n != CORRIDOR && n != BACK_HALL
+        self.in_city()
+            && !self.dark()
+            && n != CORRIDOR
+            && n != BACK_HALL
+            && !crate::torre::e_da_torre(n)
     }
 
     /// O gato está escondido dentro de uma moita (arbusto, mato,
@@ -5214,6 +5327,7 @@ impl House {
             let visto = (!self.cat.na_moita).then_some((self.cat.x, self.cat.y));
             self.povo.step(&self.room, visto, d);
             self.check_doors();
+            self.da_a_volta();
             self.settle_look(&inp, d);
             self.follow_cam(d, false);
             self.hit_cool = (self.hit_cool - d).max(0.0);
@@ -6868,6 +6982,38 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
     // Pedrinhas do Seixo: sombra no chão e a pedra (4x4, sombra embaixo).
     for p in &house.pedras {
         let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+        if p.magia {
+            // Bola de magia do sapo mago: lilás, com brilho que pulsa, um
+            // rastro de faíscas atrás e a sombra no chão.
+            for ox in -2..2 {
+                put(x + ox, y, 0x1c2a1e, 0.25);
+            }
+            let n = p.vx.hypot(p.vy).max(1e-6);
+            let (ux, uy) = (p.vx / n, p.vy / n);
+            let cy = p.y - p.z;
+            let pulso = (house.fx_clock * 14.0).sin() * 0.5 + 0.5;
+            let (claro, escuro) = if p.do_gato { (0xfff2b0, 0xe0a040) } else { (p.cor.0, p.cor.1) };
+            for k in 1..7 {
+                let t = k as f64 * 2.2;
+                let wob = ((house.fx_clock * 20.0 + k as f64).sin() * 1.2).round() as i32;
+                let (tx, ty) = ((p.x - ux * t).floor() as i32, (cy - uy * t).floor() as i32);
+                put(tx - wob * uy.signum() as i32, ty + wob, escuro, 0.55 - k as f64 * 0.07);
+            }
+            for oy in -3i32..=3 {
+                for ox in -3i32..=3 {
+                    let d2 = ox * ox + oy * oy;
+                    let (px_, py_) = (x + ox, cy.floor() as i32 + oy);
+                    if d2 <= 3 {
+                        put(px_, py_, if d2 == 0 { 0xffffff } else { claro }, 1.0);
+                    } else if d2 <= 6 {
+                        put(px_, py_, escuro, 0.9);
+                    } else if d2 <= 10 {
+                        put(px_, py_, claro, 0.18 + 0.2 * pulso);
+                    }
+                }
+            }
+            continue;
+        }
         for ox in -2..2 {
             put(x + ox, y, 0x1c2a1e, 0.3);
         }
@@ -7488,6 +7634,7 @@ pub fn tema_do_mapa(nome: &str) -> crate::musica::Tema {
         "rivera" => Tema::Rivera,
         "praia" => Tema::Praia,
         "pantano" => Tema::Pantano,
+        n if crate::torre::e_da_torre(n) => Tema::Pantano,
         "deserto" => Tema::Deserto,
         n if n.starts_with("caverna") || n == "esgoto" => Tema::Masmorra,
         _ => Tema::Casa,

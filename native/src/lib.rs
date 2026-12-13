@@ -30,6 +30,7 @@ pub mod som;
 pub mod tela_controles;
 pub mod tempo;
 pub mod tocador;
+pub mod torre;
 pub mod ui;
 pub mod world;
 
