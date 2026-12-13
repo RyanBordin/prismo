@@ -2105,7 +2105,17 @@ impl App {
         let aim_key = held(Acao::Habilidade);
         inp.aim = aim_key || p.aim;
         inp.aim_dir = p.aim_dir;
-        inp.look = p.aim_dir;
+        // Controle: mira com o analógico direito; solto, o esquerdo (o de
+        // andar) também mira, para o golpe e as habilidades virarem para
+        // onde ele aponta. Com o controle, o mouse parado não conta.
+        let esquerdo = (p.dx.hypot(p.dy) > 0.2).then_some((p.dx, p.dy));
+        if p.aim_dir.is_some() {
+            inp.look = p.aim_dir;
+            inp.pad = true;
+        } else if self.usando_controle {
+            inp.look = esquerdo;
+            inp.pad = true;
+        }
         // Lá no alto: segurando Rolar, a direção move a câmera; o
         // analógico direito também.
         inp.look_hold = held(Acao::Rolar) || p.roll_held;
@@ -2115,7 +2125,7 @@ impl App {
             let c = self.os.cursor();
             let pt = self.os.casa_from_screen(c.0, c.1);
             let (cw, ch) = self.os.casa_client();
-            if pt.0 >= 0 && pt.1 >= 0 && pt.0 < cw && pt.1 < ch && p.aim_dir.is_none() {
+            if pt.0 >= 0 && pt.1 >= 0 && pt.0 < cw && pt.1 < ch && !inp.pad {
                 let (mx, my) = self.os.casa_to_map(pt.0, pt.1);
                 let (mx, my) = h.to_world(mx, my);
                 let (ox, oz) = h.cat.mouth();
