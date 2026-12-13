@@ -316,8 +316,8 @@ pub fn npc(chave: &str) -> Option<&'static [Quadro]> {
     get().npcs.get(chave).map(|v| v.as_slice())
 }
 
-/// Exe de teste: olha a pasta de vez em quando e recarrega se algo mudou.
-/// Devolve `true` quando recarregou. No exe normal não faz nada.
+/// Exe de teste: liga (uma vez) a thread que olha a pasta e recarrega
+/// quando algo muda. No exe normal não faz nada. Sempre devolve `false`.
 pub fn vigiar() -> bool {
     #[cfg(feature = "personagens-ao-vivo")]
     {
@@ -341,7 +341,8 @@ pub mod ao_vivo {
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
     use std::sync::Mutex;
-    use std::time::{Instant, SystemTime};
+    use std::sync::Once;
+    use std::time::{Duration, SystemTime};
 
     /// A pasta: `PRISMO_PERSONAGENS`, ou `personagens` ao lado do exe ou
     /// umas pastas acima (o exe de teste fica em release/nativo).
@@ -374,28 +375,13 @@ pub mod ao_vivo {
         Some((fs.len(), novo))
     }
 
-    struct Estado {
-        visto: Option<Option<(usize, SystemTime)>>,
-        quando: Option<Instant>,
-    }
-    static ESTADO: Mutex<Estado> = Mutex::new(Estado {
-        visto: None,
-        quando: None,
-    });
-
-    pub fn vigiar() -> bool {
-        let mut e = ESTADO.lock().unwrap();
-        if e.quando.map_or(false, |t| t.elapsed().as_secs_f64() < 0.7) {
-            return false;
-        }
-        e.quando = Some(Instant::now());
+    /// Olha a pasta e recarrega se algo mudou (devolve se recarregou).
+    fn olhar(visto: &mut Option<(usize, SystemTime)>) -> bool {
         let m = marca();
-        let Some(antes) = e.visto.replace(m) else {
-            return false;
-        };
-        if antes == m {
+        if m == *visto {
             return false;
         }
+        *visto = m;
         let novo = Box::into_raw(Box::new(super::carregar()));
         for a in unsafe { &(*novo).avisos } {
             eprintln!("personagens: {a}");
@@ -403,5 +389,37 @@ pub mod ao_vivo {
         super::ATUAL.store(novo, Ordering::Release);
         super::GERACAO.fetch_add(1, Ordering::AcqRel);
         true
+    }
+
+    /// Olhar milhares de arquivos leva um tempinho (bem mais no Windows),
+    /// então quem olha a pasta é uma thread à parte, uma vez por segundo:
+    /// o jogo só troca o ponteiro quando ela termina de montar tudo.
+    pub fn vigiar() -> bool {
+        static INICIO: Once = Once::new();
+        INICIO.call_once(|| {
+            let _ = std::thread::Builder::new()
+                .name("personagens".into())
+                .spawn(|| {
+                    let mut visto = marca();
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                        olhar(&mut visto);
+                    }
+                });
+        });
+        false
+    }
+
+    /// Para os testes: olha a pasta agora, nesta thread.
+    pub fn olhar_agora() -> bool {
+        static VISTO: Mutex<Option<Option<(usize, SystemTime)>>> = Mutex::new(None);
+        let mut v = VISTO.lock().unwrap();
+        match v.as_mut() {
+            Some(visto) => olhar(visto),
+            None => {
+                *v = Some(marca());
+                false
+            }
+        }
     }
 }

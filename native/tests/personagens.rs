@@ -182,7 +182,7 @@ fn recarrega_quando_o_png_muda() {
         zzz: -1,
     };
     let n0 = t.pixels(&pose).len();
-    personagens::vigiar(); // primeira olhada: só anota
+    personagens::ao_vivo::olhar_agora(); // primeira olhada: só anota
     std::thread::sleep(std::time::Duration::from_millis(1100));
     // Um sit_a novo: um quadrado 4x4.
     salvar(
@@ -192,7 +192,7 @@ fn recarrega_quando_o_png_muda() {
         (0..16).map(|i| (i % 4, i / 4, 0x123456)),
     );
     std::thread::sleep(std::time::Duration::from_millis(800));
-    assert!(personagens::vigiar(), "não recarregou");
+    assert!(personagens::ao_vivo::olhar_agora(), "não recarregou");
     let depois = prismo::frames::rows("sit_a").unwrap();
     assert_ne!(antes, depois);
     assert_eq!(depois, &["####"; 4]);
