@@ -235,8 +235,10 @@ fn floresta_ao_pantano_e_de_volta() {
     assert!(h.room.data.w >= 160 * 16 && h.room.data.h >= 120 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros no pântano");
     for m in &h.mobs {
+        // Os sentinelas da torre ficam lá em cima, nas sacadas, de propósito.
         assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
-                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))
+                || m.alto > 0.0), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Pântano");
     }
     assert!(h.room.has_water(), "o brejo tem água funda de nadar");
