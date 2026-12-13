@@ -212,6 +212,14 @@ def andar(n):
         s.pts.append(('de_pantano', int(px), int(py - 26)))
         usados.append((px, py - 10, 44))
     s.pts.append(('entrada', int(cx), int(cy + ry * 0.3)))
+    # Inimigos: sapinhos magos nos andares do meio; o arquimago (o chefão)
+    # no último andar, em cima da runa, antes da varanda.
+    if 2 <= n <= 5:
+        for ang in [(40, 140, 260), (20, 160), (60, 120, 300), (30, 150, 270)][n - 2]:
+            x, y = no_chao(ang, 0.55)
+            s.pts.append(('m_sapo_mago', int(x), int(y)))
+    if n == 6:
+        s.pts.append(('m_sapo_arquimago', int(cx), int(cy + 4)))
     # Móveis.
     for peca, onde, p1, p2 in moveis:
         im = PECAS[peca]
