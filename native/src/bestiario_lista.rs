@@ -7,7 +7,7 @@ pub const QUADROS_POR_MONSTRO: usize = 37;
 
 /// Pasta (dentro de personagens/monstros), nome e região, na ordem do
 /// `monstros::Kind`.
-pub const INFO: [(&str, &str, &str); 31] = [
+pub const INFO: [(&str, &str, &str); 33] = [
     ("floresta/gosma-musgo", "Gosma-musgo", "Floresta"),
     ("floresta/cogumelo-bufao", "Cogumelo-bufão", "Floresta"),
     ("floresta/javali-espinho", "Javali-espinho", "Floresta"),
@@ -39,4 +39,6 @@ pub const INFO: [(&str, &str, &str); 31] = [
     ("esgoto/ratazana", "Ratazana", "Esgoto"),
     ("esgoto/barata", "Barata", "Esgoto"),
     ("esgoto/gosma-do-esgoto", "Gosma do esgoto", "Esgoto"),
+    ("pantano/sapo-mago", "Sapo mago", "Pântano"),
+    ("pantano/sapo-arquimago", "Sapo arquimago", "Pântano"),
 ];

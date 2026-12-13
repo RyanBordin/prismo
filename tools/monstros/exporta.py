@@ -12,7 +12,7 @@ from PIL import Image
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 from rig import Canvas, FRAMES  # noqa: E402
-import floresta, praia, pantano, deserto, caverna, seixo, esgoto  # noqa: E402
+import floresta, praia, pantano, deserto, caverna, seixo, esgoto, torre  # noqa: E402
 
 ANIMS = ['parado', 'anda', 'prepara', 'ataque', 'dano', 'morre']
 REGIOES = [('Floresta', floresta), ('Praia', praia), ('Pântano', pantano),
@@ -33,6 +33,8 @@ def todos():
     t += [(reg, nome, fn) for (nome, reg, _, _), (_, fn) in zip(seixo.VARIANTES, seixo.MONSTROS)]
     # Os do esgoto de Rivera, depois dos Seixos.
     t += [('Esgoto', nome, fn) for nome, fn in esgoto.MONSTROS]
+    # Os da torre dos sapos magos (pântano), depois dos do esgoto.
+    t += [('Pântano', nome, fn) for nome, fn in torre.MONSTROS]
     return t
 
 
