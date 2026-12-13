@@ -66,6 +66,7 @@ pub enum Kind {
     Barata,
     GosmaEsgoto,
     SapoMago,
+    SapoArquimago,
 }
 
 /// Os Seixos, um por região (mesmo jeito, outra cor).
@@ -80,7 +81,7 @@ pub const SEIXOS: [Kind; 7] = [
 ];
 
 /// Todos, na ordem da arte (ARTES).
-pub const TODOS: [Kind; 32] = [
+pub const TODOS: [Kind; 33] = [
     Kind::Gosma,
     Kind::Cogumelo,
     Kind::Javali,
@@ -113,6 +114,7 @@ pub const TODOS: [Kind; 32] = [
     Kind::Barata,
     Kind::GosmaEsgoto,
     Kind::SapoMago,
+    Kind::SapoArquimago,
 ];
 
 /// Os do esgoto de Rivera.
@@ -246,7 +248,13 @@ impl Kind {
             Kind::Barata => "barata",
             Kind::GosmaEsgoto => "gosma_esgoto",
             Kind::SapoMago => "sapo_mago",
+            Kind::SapoArquimago => "sapo_arquimago",
         }
+    }
+
+    /// Os sapos magos (o sapinho e o chefão): soltam magia.
+    pub fn is_mago(self) -> bool {
+        matches!(self, Kind::SapoMago | Kind::SapoArquimago)
     }
 
     pub fn is_seixo(self) -> bool {
@@ -569,16 +577,31 @@ impl Kind {
                 efeito: Efeito::Lento,
                 ..DEF
             },
-            // A torre do pântano: anda pela beira da lagoa, fica de longe e
-            // solta bolas de magia devagar (a espada e o escudo rebatem).
+            // A torre do pântano: sapinho de chapéu de mago que ronda a beira
+            // da lagoa pulando, fica de longe e solta bolas de magia devagar
+            // (a espada e o escudo rebatem).
             Kind::SapoMago => Stats {
                 hp: 3,
                 damage: 1,
-                speed: 34.0,
+                speed: 70.0,
                 reach: MAGO_ALCANCE,
                 windup: 0.75,
                 dash_time: 0.4,
                 aggro: MAGO_ALCANCE + 30.0,
+                mov: Mov::Pula,
+                ..DEF
+            },
+            // O chefão da torre (ainda sem sala): o sapo de pé, de manto e
+            // chapéu de junco. Aguenta mais e solta magia mais seguido.
+            Kind::SapoArquimago => Stats {
+                hp: 12,
+                damage: 2,
+                speed: 34.0,
+                reach: MAGO_ALCANCE + 30.0,
+                windup: 0.6,
+                dash_time: 0.4,
+                aggro: MAGO_ALCANCE + 60.0,
+                heavy: true,
                 ..DEF
             },
             Kind::Golem => Stats {
@@ -694,6 +717,8 @@ pub struct Mob {
     /// lugar e é desenhado `alto` pixels acima dos pés. A espada não
     /// alcança; só a magia dele mesmo, rebatida, derruba.
     pub alto: f64,
+    /// Sapo mago: falta quanto para poder soltar magia de novo.
+    recarga: f64,
 }
 
 /// Seixo: até onde enxerga e cospe, a velocidade da pedrinha (pixels do
@@ -765,6 +790,7 @@ impl Mob {
             na_terra: false,
             deu_luz: false,
             alto: 0.0,
+            recarga: 0.0,
         };
         if kind.is_seixo() {
             // Começa afundado, esperando.
@@ -938,7 +964,7 @@ impl Mob {
             self.step_seixo(room, target, &st, dt);
             return;
         }
-        if self.kind == Kind::SapoMago && !matches!(self.state, State::Dying | State::Knock) {
+        if self.kind.is_mago() && !matches!(self.state, State::Dying | State::Knock) {
             self.step_mago(room, target, &st, dt);
             return;
         }
@@ -1156,10 +1182,13 @@ impl Mob {
     /// pouco e repete. O de sentinela (`alto`) não sai da sacada.
     fn step_mago(&mut self, room: &Room, cat: Option<(f64, f64)>, st: &Stats, dt: f64) {
         let fixo = self.alto > 0.0;
+        let pula = st.mov == Mov::Pula;
+        self.recarga = (self.recarga - dt).max(0.0);
         match self.state {
             State::Windup => {
                 self.vx = 0.0;
                 self.vy = 0.0;
+                self.z = 0.0;
                 if let Some((cx, cy)) = cat {
                     if self.phase() < 0.7 {
                         self.face_to(cx - self.x, cy - self.y);
@@ -1176,9 +1205,11 @@ impl Mob {
                     self.struck = true;
                     let (lx, ly) = self.look;
                     let bx = self.x + self.face * 9.0;
-                    self.cuspe = Some((bx, self.y + ly * 2.0, 24.0 + self.alto, (lx, ly)));
+                    let alto = if pula { 16.0 } else { 24.0 };
+                    self.cuspe = Some((bx, self.y + ly * 2.0, alto + self.alto, (lx, ly)));
                 }
                 if self.t <= 0.0 {
+                    self.recarga = rnd_range(MAGO_DESCANSO.0, MAGO_DESCANSO.1);
                     self.set(State::Recover, 0.5);
                 }
             }
@@ -1186,13 +1217,30 @@ impl Mob {
                 self.vx = 0.0;
                 self.vy = 0.0;
                 if self.t <= 0.0 {
-                    self.set(State::Chase, rnd_range(MAGO_DESCANSO.0, MAGO_DESCANSO.1));
+                    self.set(State::Chase, rnd_range(0.2, 0.5));
+                }
+            }
+            State::Hop => {
+                // No meio do pulo (o sapinho): vai junto até cair.
+                let (dx, dy) = (self.vx * dt, self.vy * dt);
+                self.travel(room, dx, dy);
+                self.z = (self.phase() * PI).sin() * 9.0;
+                if self.t <= 0.0 {
+                    self.z = 0.0;
+                    self.vx = 0.0;
+                    self.vy = 0.0;
+                    let (s, wait) = if cat.is_some() {
+                        (State::Chase, rnd_range(0.15, 0.45))
+                    } else {
+                        (State::Idle, rnd_range(0.8, 2.2))
+                    };
+                    self.set(s, wait);
                 }
             }
             State::Chase => {
                 let Some((cx, cy)) = cat else {
-                    if fixo {
-                        self.set(State::Idle, 1.0);
+                    if fixo || pula {
+                        self.set(State::Idle, rnd_range(0.5, 1.2));
                     } else {
                         self.go_home(room, st, dt);
                     }
@@ -1200,43 +1248,56 @@ impl Mob {
                 };
                 let (dx, dy) = (cx - self.x, cy - self.y);
                 let d = dx.hypot(dy).max(1e-6);
-                if fixo {
-                    self.vx = 0.0;
-                    self.vy = 0.0;
-                    self.face_to(dx, dy);
-                } else {
-                    // Longe demais chega mais; perto demais se afasta; no
-                    // meio, anda de lado em volta do gato.
-                    let (perto, longe) = MAGO_LONGE;
-                    let (tx, ty) = if d > longe {
-                        (cx - dx / d * longe * 0.9, cy - dy / d * longe * 0.9)
-                    } else if d < perto {
-                        (self.x - dx / d * 30.0, self.y - dy / d * 30.0)
-                    } else {
-                        (self.x - dy / d * 20.0 * self.side, self.y + dx / d * 20.0 * self.side)
-                    };
-                    if self.walk_to(room, tx, ty, st.speed, dt) {
-                        self.side = -self.side;
-                    }
-                    self.face_to(dx, dy);
-                }
-                if self.t <= 0.0 && d < st.reach {
+                self.face_to(dx, dy);
+                if self.recarga <= 0.0 && d < st.reach && (fixo || self.t <= 0.0) {
                     self.vx = 0.0;
                     self.vy = 0.0;
                     self.look = (dx / d, dy / d);
                     self.set(State::Windup, st.windup);
+                    return;
                 }
+                if fixo {
+                    self.vx = 0.0;
+                    self.vy = 0.0;
+                    return;
+                }
+                // Longe demais chega mais; perto demais se afasta; no meio,
+                // vai de lado em volta do gato.
+                let (perto, longe) = MAGO_LONGE;
+                let (tx, ty) = if d > longe {
+                    (cx - dx / d * longe * 0.9, cy - dy / d * longe * 0.9)
+                } else if d < perto {
+                    (self.x - dx / d * 30.0, self.y - dy / d * 30.0)
+                } else {
+                    (self.x - dy / d * 20.0 * self.side, self.y + dx / d * 20.0 * self.side)
+                };
+                if pula {
+                    if self.t <= 0.0 {
+                        self.pula_para(tx, ty, st.speed);
+                        if chance(0.3) {
+                            self.side = -self.side;
+                        }
+                    } else {
+                        self.vx = 0.0;
+                        self.vy = 0.0;
+                    }
+                } else if self.walk_to(room, tx, ty, st.speed, dt) {
+                    self.side = -self.side;
+                }
+                self.face_to(dx, dy);
             }
             _ => {
-                // À toa: anda pela beira (perto de casa), parando de vez em
+                // À toa: ronda a beira (perto de casa), parando de vez em
                 // quando; o de sentinela só fica olhando em volta.
                 if self.state != State::Idle {
                     self.set(State::Idle, rnd_range(0.5, 1.5));
                 }
+                self.z = 0.0;
                 if let Some((cx, cy)) = cat {
                     self.wander = None;
                     self.face_to(cx - self.x, cy - self.y);
-                    self.set(State::Chase, rnd_range(0.4, 0.9));
+                    self.set(State::Chase, rnd_range(0.3, 0.7));
+                    self.recarga = self.recarga.max(rnd_range(0.2, 0.6));
                     return;
                 }
                 if fixo {
@@ -1249,12 +1310,22 @@ impl Mob {
                     }
                     return;
                 }
+                let (hx, hy) = self.home;
+                if pula {
+                    self.vx = 0.0;
+                    self.vy = 0.0;
+                    if self.t <= 0.0 {
+                        let a = rnd() * PI * 2.0;
+                        let r = rnd_range(20.0, MAGO_RONDA);
+                        self.pula_para(hx + a.cos() * r, hy + a.sin() * r * 0.7, 34.0);
+                    }
+                    return;
+                }
                 if self.t > 0.0 && self.wander.is_none() {
                     self.vx = 0.0;
                     self.vy = 0.0;
                     return;
                 }
-                let (hx, hy) = self.home;
                 let (tx, ty) = *self.wander.get_or_insert_with(|| {
                     let a = rnd() * PI * 2.0;
                     let r = rnd_range(20.0, MAGO_RONDA);
@@ -1269,6 +1340,17 @@ impl Mob {
                 }
             }
         }
+    }
+
+    /// Começa um pulo na direção de (tx, ty) (o sapinho mago).
+    fn pula_para(&mut self, tx: f64, ty: f64, speed: f64) {
+        let (dx, dy) = (tx - self.x, ty - self.y);
+        let d = dx.hypot(dy).max(1e-6);
+        let s = speed.min(d / HOP_TIME);
+        self.vx = dx / d * s;
+        self.vy = dy / d * s;
+        self.face_to(dx, dy);
+        self.set(State::Hop, HOP_TIME);
     }
 
     /// Seixo afundado segurando uma flecha com a pedra das costas: faz
@@ -1746,7 +1828,7 @@ impl Mob {
     /// Machuca o gato com os pés em (cx, cy)? Encostando, no bote, na
     /// explosão ou na ponta da língua/teia.
     pub fn touches(&self, cx: f64, cy: f64) -> bool {
-        if self.kind.is_seixo() || self.kind == Kind::SapoMago {
+        if self.kind.is_seixo() || self.kind.is_mago() {
             // Só machuca com a pedrinha (ou com a magia).
             let _ = (cx, cy);
             return false;

@@ -4249,7 +4249,7 @@ impl House {
         let tinha_seixo = self.mobs.iter().any(|m| m.kind.is_seixo());
         // Os sapos magos da torre não contam: o pântano ganha os dele
         // espalhados do mesmo jeito.
-        if self.mobs.iter().all(|m| m.kind == Kind::SapoMago) {
+        if self.mobs.iter().all(|m| m.kind.is_mago()) {
             if let Some(kinds) = Kind::da_regiao(self.room.data.name) {
                 self.espalha_monstros(&kinds);
             }
@@ -4263,7 +4263,7 @@ impl House {
     fn magos(&self) -> usize {
         self.mobs
             .iter()
-            .filter(|m| m.kind == crate::monstros::Kind::SapoMago)
+            .filter(|m| m.kind.is_mago())
             .count()
     }
 
@@ -4351,7 +4351,7 @@ impl House {
     fn step_pedras(&mut self, dt: f64) {
         for m in &mut self.mobs {
             if let Some((x, y, z, (dx, dy))) = m.cuspe.take() {
-                let magia = m.kind == crate::monstros::Kind::SapoMago;
+                let magia = m.kind.is_mago();
                 let (vel, alcance) = if magia {
                     (crate::monstros::MAGIA_VEL, crate::monstros::MAGO_ALCANCE)
                 } else {

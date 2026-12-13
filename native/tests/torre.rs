@@ -390,3 +390,23 @@ fn filme_torre() {
     }
     eprintln!("{n} quadros");
 }
+
+#[test]
+fn o_sapinho_mago_anda_pulando_e_o_chefao_existe() {
+    assert!(prismo::monstros::TODOS.contains(&Kind::SapoArquimago));
+    assert!(Kind::SapoMago.is_mago() && Kind::SapoArquimago.is_mago());
+    assert!(Kind::SapoArquimago.forte());
+    prismo::rng::seed(9);
+    let Some(mut h) = mago_perto(150.0) else {
+        return;
+    };
+    let mut pulou = false;
+    for _ in 0..60 * 6 {
+        h.step(1.0 / 60.0, &Input::default());
+        h.hit_cool = 1e9;
+        if let Some(m) = h.mobs.first() {
+            pulou |= m.z > 3.0;
+        }
+    }
+    assert!(pulou, "o sapinho mago anda pulando");
+}

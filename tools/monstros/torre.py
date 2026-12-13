@@ -26,7 +26,8 @@ def orbe(cv, x, y, r, t):
             cv.put(x + math.cos(a) * (r + 1.5), y + math.sin(a) * (r + 1.5), M['ol'] if i % 2 else M['o'])
 
 
-def sapo_mago(cv, anim, t):
+def sapo_arquimago(cv, anim, t):
+    """O chefão da torre: o sapo de pé, de manto e chapéu de junco."""
     bob, lean, step, staff_up, staff_fwd, orb_r, mouth, fall = 0.0, 0.0, 0.0, 0.0, 0.0, 1.2, False, 0.0
     blink = False
     if anim == 'parado':
@@ -141,6 +142,102 @@ def _caido(cv, t, fall):
         cv.ellipse(9.5, -1.0, r, r, M['od'])
 
 
+# ------------------------------------------------------- o sapinho mago
+# Sapo de verdade, de quatro, que anda pulando: só o chapéu de mago (cone de
+# feltro com aba e uma estrelinha) e o cajadinho de graveto com a bolota de
+# luz na pata da frente o diferenciam do sapo comum do pântano.
+S = dict(g=P('#6f8f4a'), d=P('#4f6a35'), l=P('#8fae5e'), y=P('#d9c46a'), k=P('#1e2416'),
+         p=P('#d97a7a'))
+H = dict(c=P('#4f4a8a'), d=P('#38346a'), l=P('#6f6aaa'), e=P('#f0d870'))
+
+
+def sapo_mago(cv, anim, t):
+    z, squash, throat, staff_up, staff_fwd, orb_r, tilt = 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0
+    if anim == 'parado':
+        throat = 0.5 + 0.5 * wave(t, 2)
+        orb_r = 1.0 + 0.3 * (0.5 + 0.5 * wave(t, 2))
+    elif anim == 'anda':
+        # pulinho de sapo (o chapéu fica um pouco pra trás no ar)
+        if t < 0.2:
+            squash = t / 0.2
+        elif t < 0.8:
+            k = (t - 0.2) / 0.6
+            z = math.sin(k * math.pi) * 6
+            squash = -math.sin(k * math.pi)
+            tilt = -math.sin(k * math.pi) * 1.2
+        else:
+            squash = (1 - t) / 0.2
+    elif anim == 'prepara':
+        k = ease(t)
+        squash = k * 0.6
+        throat = k * 1.2
+        staff_up = 3.5 * k
+        orb_r = 1.0 + 1.8 * k + (0.3 if int(t * 12) % 2 else 0)
+    elif anim == 'ataque':
+        k = math.sin(min(1.0, t * 2.2) * math.pi / 2)
+        staff_up = 3.5 * (1 - k)
+        staff_fwd = 3.0 * k
+        orb_r = 2.8 * (1 - k) + 0.6
+        squash = 0.3 - 0.5 * k
+    elif anim == 'dano':
+        squash = -0.5
+        orb_r = 0.7
+        tilt = 1.5
+    elif anim == 'morre':
+        _sapinho_morto(cv, t)
+        return
+    by = -3.5 - z + squash * 0.6
+    # pernas de trás (dobradas; esticam no pulo)
+    if squash < 0:
+        cv.line(-4, by + 1, -7, by + 3 - squash * 2, S['d'])
+        cv.line(-7, by + 3 - squash * 2, -8, by + 4 - squash * 2, S['d'])
+    else:
+        cv.ellipse(-3.5, by + 1.5, 2.5, 1.8, S['d'])
+        cv.rect(-6, -z, -2, -z, S['d'])
+    # corpo e papo
+    cv.ellipse(0, by, 5.5 + squash * 0.5, 3.2 - squash * 0.5, S['g'], S['d'], S['l'], shade=0.25)
+    cv.ellipse(2.5, by + 1.2, 2.5 + throat * 0.4, 1.4 + throat * 0.3, S['y'])
+    # cajadinho de graveto na pata da frente, com a bolota de luz
+    sx = 5.0 + staff_fwd
+    top = by - 6.5 - staff_up
+    cv.line(sx - 0.5, -z, sx, top, M['s'])
+    cv.put(sx + 1, top + 1, M['sd'])
+    cv.line(3, by + 2, sx - 0.5, by + 0.5 - staff_up * 0.4, S['d'])
+    orbe(cv, sx + 0.3, top - 1.0, orb_r, t)
+    # chapéu de mago: aba larga e cone torto com estrelinha
+    hx, hy = -2.0 + tilt * 0.4, by - 3.0
+    cv.ellipse(hx, hy, 4.6, 1.0, H['d'])
+    cv.rect(hx - 4, hy - 0.5, hx + 4, hy - 0.5, H['c'])
+    poly(cv, [(hx - 2.8, hy - 0.8), (hx + 2.6, hy - 0.8), (hx + 0.4 + tilt, hy - 5.0),
+              (hx - 1.2 + tilt * 1.6, hy - 7.5)], H['c'])
+    cv.line(hx + 1.6, hy - 1.2, hx + 0.6 + tilt, hy - 4.5, H['d'])
+    cv.put(hx - 1.4 + tilt * 1.6, hy - 7.8, H['l'])
+    cv.put(hx - 0.6, hy - 3.0, H['e'])
+    # olho saltado (na frente do chapéu)
+    ex, ey = 2.5, by - 3.2 + squash * 0.3
+    cv.ellipse(ex, ey, 1.6, 1.4, S['g'])
+    cv.put(ex + 0.5, ey - 0.5, S['k'] if anim != 'dano' else P('#f4f0dc'))
+
+
+def _sapinho_morto(cv, t):
+    k = ease(min(1.0, t * 1.6))
+    cy = -2.5
+    # de barriga pra cima, perninhas tremendo
+    cv.ellipse(0, cy, 5.5, 2.6, S['y'], S['d'])
+    for i, x in enumerate((-4, -2, 2, 4)):
+        tw = wave(t, 3, i * 0.25) * (1 - t) * 0.8
+        cv.line(x, cy - 2, x + tw, cy - 4.5, S['g'])
+    # o chapéu caído do lado e o cajadinho apagado
+    hx = -8 - 3 * k
+    cv.ellipse(hx, -0.8, 3.2, 0.8, H['d'])
+    poly(cv, [(hx - 1.6, -1.2), (hx + 1.6, -1.2), (hx - 3.0, -5.0)], H['c'])
+    cv.line(5, 0, 11, -0.5, M['s'])
+    r = max(0.0, 1.2 * (1 - t))
+    if r > 0.4:
+        cv.ellipse(11.5, -1.0, r, r, M['od'])
+
+
 MONSTROS = [
     ('Sapo mago', sapo_mago),
+    ('Sapo arquimago', sapo_arquimago),
 ]
