@@ -34,6 +34,7 @@ pub mod ui;
 pub mod world;
 
 pub mod pad;
+pub mod personagens;
 
 #[cfg(any(windows, target_os = "linux"))]
 pub mod app;

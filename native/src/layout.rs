@@ -1,8 +1,9 @@
 // Como um quadro vira pixels dentro da janelinha do gato, e qual ponto da
 // janela corresponde à posição do gato no mundo.
 
-use crate::frames::{BELOW, FRAMES, HANG_SCRUFF_ROW};
+use crate::frames::{frames, BELOW, HANG_SCRUFF_ROW};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 /// Tamanho da janela do gato, em pixels do desenho.
@@ -41,11 +42,23 @@ struct Frame {
     px: Vec<(i32, i32, u8)>,
 }
 
+static VAZIO: Frame = Frame {
+    w: 1,
+    h: 1,
+    below: 0,
+    px: Vec::new(),
+};
+
 /// Os quadros de uma skin. `k` é quantos pixels do desenho cabem em um
 /// pixel da skin simples (a detalhada tem o dobro de resolução).
 pub struct Table {
     pub k: i32,
-    frames: HashMap<&'static str, Frame>,
+    /// Os quadros. Na skin simples eles vêm de personagens/gato e são
+    /// montados de novo quando o exe de teste recarrega a pasta (o mapa
+    /// antigo vaza, de propósito: quem guardou `&Table` continua valendo).
+    frames: AtomicPtr<HashMap<&'static str, Frame>>,
+    /// Geração dos personagens com que a skin simples foi montada.
+    geracao: AtomicU32,
     scruff_row: i32,
 }
 
@@ -61,6 +74,28 @@ fn patch(x: i32, y: i32, w: i32, h: i32) -> u8 {
     } else {
         0
     }
+}
+
+/// Os quadros da skin simples, a partir dos quadros do gato.
+fn simple_frames() -> HashMap<&'static str, Frame> {
+    let mut t = HashMap::new();
+    for (name, rows) in frames() {
+        let w = rows.iter().map(|r| r.len() as i32).max().unwrap_or(0);
+        let h = rows.len() as i32;
+        let mut px = Vec::new();
+        for (y, r) in rows.iter().enumerate() {
+            for (x, c) in r.bytes().enumerate() {
+                if c == b'#' {
+                    let (x, y) = (x as i32, y as i32);
+                    px.push((x, y, patch(x, y, w, h)));
+                }
+            }
+        }
+        let below = BELOW.iter().find(|b| b.0 == *name).map_or(0, |b| b.1);
+        t.insert(*name, Frame { w, h, below, px });
+    }
+    add_climb(&mut t);
+    t
 }
 
 fn add_climb(t: &mut HashMap<&'static str, Frame>) {
@@ -81,32 +116,15 @@ fn add_climb(t: &mut HashMap<&'static str, Frame>) {
 }
 
 impl Table {
-    /// A skin simples (os quadros de '#'), com as manchas da tricolor.
+    /// A skin simples (os quadros de personagens/gato), com as manchas da
+    /// tricolor.
     pub fn simple() -> &'static Table {
         static T: OnceLock<Table> = OnceLock::new();
-        T.get_or_init(|| {
-            let mut t = HashMap::new();
-            for (name, rows) in FRAMES {
-                let w = rows.iter().map(|r| r.len() as i32).max().unwrap_or(0);
-                let h = rows.len() as i32;
-                let mut px = Vec::new();
-                for (y, r) in rows.iter().enumerate() {
-                    for (x, c) in r.bytes().enumerate() {
-                        if c == b'#' {
-                            let (x, y) = (x as i32, y as i32);
-                            px.push((x, y, patch(x, y, w, h)));
-                        }
-                    }
-                }
-                let below = BELOW.iter().find(|b| b.0 == *name).map_or(0, |b| b.1);
-                t.insert(*name, Frame { w, h, below, px });
-            }
-            add_climb(&mut t);
-            Table {
-                k: 1,
-                frames: t,
-                scruff_row: HANG_SCRUFF_ROW,
-            }
+        T.get_or_init(|| Table {
+            k: 1,
+            frames: AtomicPtr::new(Box::into_raw(Box::new(simple_frames()))),
+            geracao: AtomicU32::new(crate::personagens::geracao()),
+            scruff_row: HANG_SCRUFF_ROW,
         })
     }
 
@@ -135,7 +153,8 @@ impl Table {
             add_climb(&mut t);
             Box::leak(Box::new(Table {
                 k: 2,
-                frames: t,
+                frames: AtomicPtr::new(Box::into_raw(Box::new(t))),
+                geracao: AtomicU32::new(u32::MAX),
                 scruff_row: 2,
             }))
         }))
@@ -148,13 +167,32 @@ impl Table {
         CH * self.k
     }
 
+    /// Os quadros (a skin simples se monta de novo se a pasta recarregou).
+    fn map(&self) -> &HashMap<&'static str, Frame> {
+        let g = crate::personagens::geracao();
+        if self.k == 1 && self.geracao.load(Ordering::Acquire) != g {
+            let novo = Box::into_raw(Box::new(simple_frames()));
+            self.frames.store(novo, Ordering::Release);
+            self.geracao.store(g, Ordering::Release);
+        }
+        // Nunca liberado (veja `frames`).
+        unsafe { &*self.frames.load(Ordering::Acquire) }
+    }
+
+    /// O quadro tem este nome nesta skin.
+    pub fn has(&self, name: &str) -> bool {
+        self.map().contains_key(name)
+    }
+
     fn frame(&self, name: &str) -> &Frame {
         // Quadro que essa skin não tem: os de borda viram o normal, o resto
-        // vira sentado.
-        self.frames
-            .get(name)
-            .or_else(|| self.frames.get(name.trim_end_matches("_edge")))
-            .unwrap_or(&self.frames["sit_a"])
+        // vira sentado (e, sem sentado, um quadro qualquer).
+        let m = self.map();
+        m.get(name)
+            .or_else(|| m.get(name.trim_end_matches("_edge")))
+            .or_else(|| m.get("sit_a"))
+            .or_else(|| m.values().next())
+            .unwrap_or(&VAZIO)
     }
 
     fn tail_tip(&self) -> i32 {
@@ -332,7 +370,7 @@ mod tests {
     fn todos_os_quadros_cabem_na_janela() {
         for t in tables() {
             let (cw, ch) = (t.cw(), t.ch());
-            let names: Vec<&str> = FRAMES
+            let names: Vec<&str> = frames()
                 .iter()
                 .map(|f| f.0)
                 .chain(["groom1", "groom2", "groom3", "lie1", "lie2", "lie3", "lie4"])
@@ -394,14 +432,14 @@ mod tests {
     fn detalhada_tem_todos_os_quadros_do_cerebro() {
         for c in crate::pack::COATS {
             let t = Table::detailed(c.id).unwrap();
-            for (name, _) in FRAMES {
+            for (name, _) in frames() {
                 let base = name.trim_end_matches("_edge");
                 // Comer e beber ainda não são usados; os "r_" são só da
                 // casinha, que usa sempre a skin simples.
                 if base.starts_with("eat") || base.starts_with("drink") || base.starts_with("r_") {
                     continue;
                 }
-                assert!(t.frames.contains_key(base), "{} sem {base}", c.id);
+                assert!(t.has(base), "{} sem {base}", c.id);
             }
         }
     }

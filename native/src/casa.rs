@@ -6779,26 +6779,20 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
 
 // --- Armas -----------------------------------------------------------------
 
-/// Cor de cada letra de arma nos quadros de combate.
+/// Cor de cada letra de arma nos quadros de combate (as cores dos PNGs de
+/// personagens/gato).
 fn weapon_color(c: u8) -> Option<u32> {
-    Some(match c {
-        b's' | b'p' => 0xdfe6ee,
-        b'h' => 0x7a4b25,
-        b'g' => 0xe0b040,
-        b'e' => 0xffffff,
-        b'o' => 0x9aa3b5,
-        b'i' => 0x4f7bd1,
-        b'b' => 0x6b3d1c,
-        b't' => 0xf0f0f0,
-        b'a' => 0xcaa472,
-        _ => return None,
-    })
+    match c {
+        // Ração e água dos potinhos não aparecem na casinha.
+        b'f' | b'w' => None,
+        _ => crate::personagens::cor_da_arma(c),
+    }
 }
 
 /// Pixels das armas do quadro, no mesmo lugar dos pixels do gato
 /// (relativos aos pés, virados para onde ele olha).
 pub fn weapon_pixels(frame: &str, face: i32, scale: i32) -> Vec<(i32, i32, u32)> {
-    let Some((_, rows)) = crate::frames::FRAMES.iter().find(|f| f.0 == frame) else {
+    let Some(rows) = crate::frames::rows(frame) else {
         return Vec::new();
     };
     let Some(bottom) = rows.iter().rposition(|r| r.contains('#')) else {
@@ -7276,7 +7270,7 @@ fn shift(out: &mut [u32], w: i32, h: i32, sx: i32, sy: i32) {
 /// Boca do gato no quadro: logo na frente do focinho, duas linhas abaixo
 /// das orelhas (relativa aos pés, em pixels do mapa).
 pub fn mouth_of(frame: &str, face: i32, scale: i32) -> Option<(i32, i32)> {
-    let (_, rows) = crate::frames::FRAMES.iter().find(|f| f.0 == frame)?;
+    let rows = crate::frames::rows(frame)?;
     let bottom = rows.iter().rposition(|r| r.contains('#'))? as i32;
     let cx = rows.iter().map(|r| r.len()).max()? as i32 / 2;
     let b = |r: usize, c: usize| rows.get(r).and_then(|x| x.as_bytes().get(c)).copied();

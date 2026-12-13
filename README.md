@@ -349,7 +349,7 @@ casa ele não sai sozinho.
   gatinho da tela de sempre, e aí dá para minimizar ou fechar a casinha.
 - **Guardar em casa:** arraste o gato do PC e solte em cima da casinha.
 - **Abrir o exe de novo** reabre a casinha (não abre um segundo gato).
-- **Só o gato simples dentro de casa** (na pelagem escolhida), com movimento rápido de roguelike: acelera e para quase na hora e vira sem atraso. As animações de andar (pulinho), correr e deitar para dormir são os quadros `r_*` de `native/src/frames.rs`.
+- **Só o gato simples dentro de casa** (na pelagem escolhida), com movimento rápido de roguelike: acelera e para quase na hora e vira sem atraso. As animações de andar (pulinho), correr e deitar para dormir são os quadros `r_*` de `personagens/gato` (PNGs editáveis, veja `personagens/LEIA-ME.md`).
 - **Bolinha no quarto:** menu "Pôr a bolinha na casinha"; com ela lá, clicar no chão (sem estar controlando) larga a bolinha ali. Sozinho, o gato fica com vontade de brincar com o tempo (e quando ela passa rolando), corre atrás, dá tapas, e cansado às vezes leva a bolinha na boca até a caminha e dorme. Controlando, encostar empurra a bolinha e a espada e a flecha rebatem.
 - **Gema no canto (vida e recarga):** uma gema facetada no canto de baixo à esquerda, na cor da pelagem. Só aparece em combate (golpe, dano, cura, habilidade recarregando, monstro vindo atrás) e some 3 s depois; tem o mesmo tamanho na tela no quarto e fora dele. Cada vida é um lado (4 vidas): hexágono, pentágono, losango, triângulo. Meio dano solta uma lasca que fica piscando; perder um lado solta estilhaços; quanto menos vida, mais cinza. A borda é a recarga da habilidade do F: vai acendendo em volta e, quando fecha, brilha nas cores da luz (não há mais barrinha de recarga em cima do gato). Código: `casa::Hud` e `casa::render_hud`. No exe de teste, H tira uma vida e J devolve.
 - **Origem dos quadros da casinha:** os `r_*` foram tirados da folha de sprites de um jogo gratuito do itch.io (s_cat, s_cat_run e s_cat_sleep) que o Ryan indicou como livre. **Antes da Steam:** guardar aqui o link da página e o texto da licença; se a licença não permitir uso comercial, trocar por quadros próprios.
@@ -396,6 +396,11 @@ Ele lê os mapas direto de `pixelartpack/mapas` (ao lado do exe ou até 3 pastas
 acima) e recarrega quando você salva no Tiled. O exe normal leva os mapas
 dentro dele. Outra pasta de mapas: `PRISMO_MAPAS=caminho`. Sem os mapas ou sem o
 pacote de gatos, o exe funciona como antes, sem a casinha.
+
+Personagens editáveis: os sprites do gato, dos NPCs e dos monstros são PNGs
+em `personagens/` (um por quadro; regras em `personagens/LEIA-ME.md`). O exe
+normal leva a pasta dentro dele; o exe de teste também lê a pasta na hora e
+recarrega quando você salva um PNG.
 
 ## Fora de casa: o mundo do Prismo
 
