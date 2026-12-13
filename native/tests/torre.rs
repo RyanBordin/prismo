@@ -388,6 +388,42 @@ fn filme_torre() {
         }
         std::env::remove_var("PRISMO_HORA");
     }
+    if so == "chefe" {
+        // 4) A luta com o arquimago no último andar: a fileira de cristais
+        // aparece, apaga um por golpe e some depois que ele cai.
+        h.go_to("torre_6", "de_baixo");
+        let mut fim = None;
+        for k in 0..60 * 30 {
+            if h.hud.lives <= 2 {
+                h.hud.refill();
+            }
+            let chefe = h.mobs.iter().find(|m| m.kind == Kind::SapoArquimago && m.alive()).map(|m| (m.x, m.y));
+            let perto = h.pedras.iter().find(|p| !p.do_gato && (p.x - h.cat.x).hypot(p.y - h.cat.y) < 26.0);
+            let inp = if let Some(p) = perto {
+                Input { attack: !h.cat.sword_live(), look: Some((p.x - h.cat.x, p.y - h.cat.y - 6.0)), ..Default::default() }
+            } else if let Some((mx, my)) = chefe.filter(|_| k > 60) {
+                let (dx, dy) = (mx - h.cat.x, my - h.cat.y);
+                let d = dx.hypot(dy).max(1e-6);
+                if d < 30.0 {
+                    Input { attack: !h.cat.sword_live(), look: Some((dx, dy - 6.0)), ..Default::default() }
+                } else {
+                    Input { dx: dx / d * 0.8, dy: dy / d * 0.8, ..Default::default() }
+                }
+            } else {
+                Input::default()
+            };
+            h.step(1.0 / 60.0, &inp);
+            if chefe.is_none() && fim.is_none() && k > 60 {
+                fim = Some(k);
+            }
+            if k % 2 == 0 {
+                grava(&h, &mut buf, &mut ui);
+            }
+            if fim.is_some_and(|f| k > f + 60 * 3) {
+                break;
+            }
+        }
+    }
     eprintln!("{n} quadros");
 }
 
@@ -409,4 +445,49 @@ fn o_sapinho_mago_anda_pulando_e_o_chefao_existe() {
         }
     }
     assert!(pulou, "o sapinho mago anda pulando");
+}
+
+/// Chefe parado a `dist` do gato, num chão livre.
+fn chefe_perto(dist: f64) -> Option<House> {
+    let mut h = mago_perto(dist)?;
+    let m = h.mobs[0].clone();
+    h.mobs[0] = Mob::new(Kind::SapoArquimago, m.x, m.y);
+    Some(h)
+}
+
+#[test]
+fn a_vida_do_chefe_e_uma_fileira_de_cristais() {
+    prismo::rng::seed(11);
+    let Some(mut h) = chefe_perto(120.0) else {
+        return;
+    };
+    assert!(Kind::SapoArquimago.chefe() && !Kind::SapoMago.chefe());
+    passa(&mut h, 1.0, &Input::default());
+    h.hit_cool = 1e9;
+    let v = h.hud.chefe.as_ref().expect("a fileira aparece na luta");
+    assert_eq!(v.cristais(), 12);
+    assert_eq!(v.acesos(), 12);
+    assert!(v.mostra > 0.5);
+    // um golpe apaga um cristal e solta lascas
+    let (x, y) = (h.cat.x, h.cat.y);
+    h.mobs[0].inv = 0.0;
+    assert!(h.mobs[0].hit(x, y, 0.0));
+    h.step(1.0 / 60.0, &Input::default());
+    let v = h.hud.chefe.as_ref().unwrap();
+    assert_eq!(v.acesos(), 11);
+    assert!(!v.lascas.is_empty());
+    // desenha sem estourar e pinta alguma coisa no alto
+    let (w, hh) = h.view_size();
+    let mut buf = vec![0u32; (w * hh) as usize];
+    casa::render_hud(&h.hud, w, hh, &mut buf);
+    assert!(buf[..(w * 40) as usize].iter().any(|&p| p != 0));
+    // caiu: a fileira fica cinza um pouco e some
+    h.mobs[0].hp = 0.5;
+    h.mobs[0].inv = 0.0;
+    h.mobs[0].hit(x, y, 0.0);
+    for _ in 0..60 * 5 {
+        h.step(1.0 / 60.0, &Input::default());
+        h.hit_cool = 1e9;
+    }
+    assert!(h.hud.chefe.is_none(), "a fileira some depois que o chefe cai");
 }

@@ -4181,6 +4181,46 @@ impl House {
 
     /// Masmorra: acabaram os monstros? Abre a escada no meio (a sala treme
     /// e solta poeira). Na escada aberta, o gato desce para o próximo nível.
+    /// A fileira de vida do chefe: aparece quando a luta começa (chefe
+    /// perto e acordado, ou já machucado) e some depois que ele cai.
+    fn tick_chefe(&mut self, dt: f64) {
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        let chefe = self
+            .mobs
+            .iter()
+            .find(|m| m.kind.chefe() && !m.gone())
+            .map(|m| {
+                let hp = if m.alive() { m.hp } else { 0.0 };
+                let perto = (m.x - cx).hypot(m.y - cy) < CHEFE_PERTO;
+                let luta = m.alive()
+                    && perto
+                    && (m.awake
+                        || m.state != crate::monstros::State::Idle
+                        || hp < m.kind.hp_max());
+                (m.kind, hp, luta)
+            });
+        let manual = self.manual;
+        match (&mut self.hud.chefe, chefe) {
+            (None, Some((kind, hp, true))) if manual => {
+                let mut v = VidaChefe::new(kind, hp);
+                v.tick(dt, Some(hp), true);
+                self.hud.chefe = Some(v);
+            }
+            (Some(v), Some((kind, hp, luta))) if v.kind == kind => {
+                v.tick(dt, Some(hp), luta && manual);
+            }
+            (Some(v), _) => {
+                // O chefe ficou para trás (outro mapa): a fileira só some.
+                let hp = if v.caiu.is_some() { 0.0 } else { v.hp };
+                v.tick(dt, Some(hp), false);
+            }
+            _ => {}
+        }
+        if self.hud.chefe.as_ref().is_some_and(|v| v.acabou()) {
+            self.hud.chefe = None;
+        }
+    }
+
     fn step_masmorra(&mut self, dt: f64) {
         let Some(m) = self.masmorra.as_mut() else {
             return;
@@ -5237,6 +5277,7 @@ impl House {
             (r, c.classe.cor_rgb(), self.manual && (luta || ameaca))
         };
         self.hud.tick(dt, recarga, cor, combate);
+        self.tick_chefe(dt);
         if !self.manual {
             let c = &mut self.cat;
             c.roll = 0.0;
@@ -6288,6 +6329,8 @@ pub struct Hud {
     pub visivel: f64,
     /// Segundos desde o último sinal de combate.
     pub calmo: f64,
+    /// A vida do chefe que está lutando (cristais em fila no alto).
+    pub chefe: Option<VidaChefe>,
     last_halves: i32,
     seed: u32,
 }
@@ -6306,6 +6349,7 @@ impl Default for Hud {
             lascas: Vec::new(),
             visivel: 0.0,
             calmo: 99.0,
+            chefe: None,
             last_halves: MAX_LIVES as i32 * 2,
             seed: 0x9e37_79b9,
         }
@@ -6419,6 +6463,9 @@ impl Hud {
 
     /// A gema está se mexendo (precisa redesenhar todo quadro).
     pub fn animating(&self) -> bool {
+        if self.chefe.is_some() {
+            return true;
+        }
         if self.visivel <= 0.0 {
             return !self.lascas.is_empty() || self.calmo < GEMA_SOME;
         }
@@ -6443,6 +6490,284 @@ impl Hud {
             k = k.wrapping_mul(131).wrapping_add((self.t * 30.0) as u32);
         }
         k
+    }
+}
+
+// --- A vida dos chefes --------------------------------------------------
+//
+// Padrão do jogo (escolha do Ryan, 13/12): no alto da tela, no meio, o nome
+// do chefe e embaixo dele uma fileira de cristais, um por golpe. Cada golpe
+// apaga um cristal: ele estoura em lascas e fica cinza e rachado. Aparece
+// quando a luta começa e some um pouco depois que o chefe cai.
+
+/// Passo entre os cristais (pixels da HUD; cada um tem 5 de largura).
+const CRISTAL_PASSO: f64 = 6.0;
+/// Mais que isso, cada cristal vale mais de um golpe.
+const CRISTAIS_MAX: i32 = 20;
+/// Distância (pixels do mapa) em que o chefe chama a fileira.
+pub const CHEFE_PERTO: f64 = 220.0;
+/// Segundos com a fileira cheia de cinza depois que o chefe cai.
+const CHEFE_FIM: f64 = 1.6;
+
+#[derive(Clone, Debug)]
+pub struct VidaChefe {
+    pub kind: crate::monstros::Kind,
+    /// Vida agora e cheia (na conta do Mob.hp).
+    pub hp: f64,
+    pub max: f64,
+    /// Quanto a fileira aparece (0 a 1).
+    pub mostra: f64,
+    /// Tempo desde o último cristal apagado, e qual foi.
+    pub golpe_t: f64,
+    pub golpe_i: i32,
+    /// Tempo desde que caiu (None = vivo).
+    pub caiu: Option<f64>,
+    /// Lascas dos cristais (em pixels da HUD, a partir do canto da fileira).
+    pub lascas: Vec<Lasca>,
+    acesos: i32,
+    seed: u32,
+}
+
+impl VidaChefe {
+    pub fn new(kind: crate::monstros::Kind, hp: f64) -> Self {
+        let max = kind.hp_max().max(1.0);
+        let mut v = VidaChefe {
+            kind,
+            hp,
+            max,
+            mostra: 0.0,
+            golpe_t: 9.0,
+            golpe_i: -1,
+            caiu: None,
+            lascas: Vec::new(),
+            acesos: 0,
+            seed: 0x2545_f491,
+        };
+        v.acesos = v.acesos_de(hp);
+        v
+    }
+
+    /// Quantos cristais tem a fileira.
+    pub fn cristais(&self) -> i32 {
+        self.kind.golpes().clamp(1, CRISTAIS_MAX)
+    }
+
+    /// Cristais acesos com `hp` de vida (meio cristal conta como aceso,
+    /// rachado).
+    pub fn acesos_de(&self, hp: f64) -> i32 {
+        let n = self.cristais() as f64;
+        ((hp.max(0.0) / self.max * n).ceil() as i32).clamp(0, self.cristais())
+    }
+
+    pub fn acesos(&self) -> i32 {
+        self.acesos
+    }
+
+    /// O cristal aceso da ponta já perdeu parte (golpe fracionado).
+    pub fn rachado(&self) -> bool {
+        let n = self.cristais() as f64;
+        let v = self.hp.max(0.0) / self.max * n;
+        v > 0.0 && v < v.ceil() - 0.01
+    }
+
+    fn rnd(&mut self) -> f64 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed % 10_000) as f64 / 10_000.0
+    }
+
+    /// Anda o relógio. `hp` é a vida do chefe (None = sumiu do mapa) e
+    /// `luta` se ele está brigando com o gato.
+    pub fn tick(&mut self, dt: f64, hp: Option<f64>, luta: bool) {
+        self.golpe_t += dt;
+        let hp = hp.unwrap_or(0.0).max(0.0);
+        let antes = self.acesos;
+        self.hp = hp;
+        self.acesos = self.acesos_de(hp);
+        if self.acesos < antes {
+            self.golpe_t = 0.0;
+            self.golpe_i = self.acesos;
+            for i in self.acesos..antes {
+                let x = i as f64 * CRISTAL_PASSO + 2.0;
+                for _ in 0..7 {
+                    let l = Lasca {
+                        x: x - 1.5 + self.rnd() * 3.0,
+                        y: 2.0 + self.rnd() * 5.0,
+                        vx: -18.0 + self.rnd() * 36.0,
+                        vy: -30.0 - self.rnd() * 25.0,
+                        t: 0.0,
+                        cor: if self.rnd() < 0.5 { CHEFE_COR.1 } else { CHEFE_COR.2 },
+                    };
+                    self.lascas.push(l);
+                }
+            }
+        }
+        if hp <= 0.0 {
+            *self.caiu.get_or_insert(0.0) += dt;
+        }
+        for l in &mut self.lascas {
+            l.t += dt;
+            l.vy += 120.0 * dt;
+            l.x += l.vx * dt;
+            l.y += l.vy * dt;
+        }
+        self.lascas.retain(|l| l.t < 0.9);
+        let alvo = match self.caiu {
+            Some(t) => {
+                if t < CHEFE_FIM {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            None => {
+                if luta {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+        };
+        let passo = dt / 0.4;
+        self.mostra = if alvo > self.mostra {
+            (self.mostra + passo).min(1.0)
+        } else {
+            (self.mostra - passo).max(0.0)
+        };
+    }
+
+    /// Acabou (caiu e já sumiu, ou o gato foi embora): pode tirar da tela.
+    pub fn acabou(&self) -> bool {
+        self.mostra <= 0.0 && self.lascas.is_empty() && (self.caiu.is_some() || self.golpe_t > 1.0)
+    }
+}
+
+/// Cores da fileira: base, sombra, face clara, brilho (lilás do arquimago).
+const CHEFE_COR: (u32, u32, u32, u32) = (0x6a568c, 0x483a64, 0x9a86c0, 0xe8dcff);
+const CHEFE_CINZA: (u32, u32, u32) = (0x5a5860, 0x3e3c44, 0x787680);
+const CHEFE_RACHA: u32 = 0x221e2a;
+
+/// Fonte de 3x5 da HUD (maiúsculas; acento vira a letra sem acento).
+const FONTE_HUD: [(char, [u8; 5]); 27] = [
+    ('A', [0b010, 0b101, 0b111, 0b101, 0b101]),
+    ('B', [0b110, 0b101, 0b110, 0b101, 0b110]),
+    ('C', [0b011, 0b100, 0b100, 0b100, 0b011]),
+    ('D', [0b110, 0b101, 0b101, 0b101, 0b110]),
+    ('E', [0b111, 0b100, 0b110, 0b100, 0b111]),
+    ('F', [0b111, 0b100, 0b110, 0b100, 0b100]),
+    ('G', [0b111, 0b100, 0b101, 0b101, 0b111]),
+    ('H', [0b101, 0b101, 0b111, 0b101, 0b101]),
+    ('I', [0b111, 0b010, 0b010, 0b010, 0b111]),
+    ('J', [0b001, 0b001, 0b001, 0b101, 0b010]),
+    ('K', [0b101, 0b101, 0b110, 0b101, 0b101]),
+    ('L', [0b100, 0b100, 0b100, 0b100, 0b111]),
+    ('M', [0b101, 0b111, 0b111, 0b101, 0b101]),
+    ('N', [0b110, 0b101, 0b101, 0b101, 0b101]),
+    ('O', [0b111, 0b101, 0b101, 0b101, 0b111]),
+    ('P', [0b110, 0b101, 0b110, 0b100, 0b100]),
+    ('Q', [0b111, 0b101, 0b101, 0b111, 0b001]),
+    ('R', [0b110, 0b101, 0b110, 0b101, 0b101]),
+    ('S', [0b111, 0b100, 0b111, 0b001, 0b111]),
+    ('T', [0b111, 0b010, 0b010, 0b010, 0b010]),
+    ('U', [0b101, 0b101, 0b101, 0b101, 0b111]),
+    ('V', [0b101, 0b101, 0b101, 0b101, 0b010]),
+    ('W', [0b101, 0b101, 0b111, 0b111, 0b101]),
+    ('X', [0b101, 0b101, 0b010, 0b101, 0b101]),
+    ('Y', [0b101, 0b101, 0b010, 0b010, 0b010]),
+    ('Z', [0b111, 0b001, 0b010, 0b100, 0b111]),
+    ('-', [0b000, 0b000, 0b111, 0b000, 0b000]),
+];
+
+fn letra_hud(c: char) -> Option<[u8; 5]> {
+    let c = match c.to_ascii_uppercase() {
+        'á' | 'à' | 'â' | 'ã' | 'Á' | 'À' | 'Â' | 'Ã' => 'A',
+        'é' | 'ê' | 'É' | 'Ê' => 'E',
+        'í' | 'Í' => 'I',
+        'ó' | 'ô' | 'õ' | 'Ó' | 'Ô' | 'Õ' => 'O',
+        'ú' | 'Ú' => 'U',
+        'ç' | 'Ç' => 'C',
+        c => c,
+    };
+    FONTE_HUD.iter().find(|g| g.0 == c).map(|g| g.1)
+}
+
+/// Desenha a fileira do chefe no alto, no meio (`ww` = largura em pixels
+/// da HUD).
+fn render_chefe(v: &VidaChefe, t: f64, ww: f64, p: &mut Pincel) {
+    let n = v.cristais();
+    let larg = n as f64 * CRISTAL_PASSO - 1.0;
+    let x0 = ((ww - larg) / 2.0).floor();
+    let y0 = 13.0;
+    p.a = v.mostra;
+    // nome
+    let nome: String = v.kind.titulo().to_uppercase();
+    let tw = nome.chars().count() as f64 * 4.0 - 1.0;
+    let mut tx = ((ww - tw) / 2.0).floor();
+    for ch in nome.chars() {
+        if let Some(g) = letra_hud(ch) {
+            for (j, row) in g.iter().enumerate() {
+                for i in 0..3 {
+                    if row >> (2 - i) & 1 == 1 {
+                        p.px(tx + i as f64, 5.0 + j as f64 + 1.0, CHEFE_COR.1, 1.0);
+                        p.px(tx + i as f64, 5.0 + j as f64, CHEFE_COR.3, 1.0);
+                    }
+                }
+            }
+        }
+        tx += 4.0;
+    }
+    // cristais de 5x9: ponta em cima e embaixo, face clara à esquerda
+    const FORMA: [&str; 9] = [
+        "..x..", ".xxx.", "xxxxx", "xxxxx", "xxxxx", "xxxxx", "xxxxx", ".xxx.", "..x..",
+    ];
+    let acesos = v.acesos();
+    let rachado = v.rachado();
+    // brilho que passa pela fileira de tempos em tempos
+    let onda = (t % 3.0) / 1.2 * (n as f64 + 4.0) - 2.0;
+    for k in 0..n {
+        let x = x0 + k as f64 * CRISTAL_PASSO;
+        let vivo = k < acesos;
+        let quebrando = k == v.golpe_i && v.golpe_t < 0.18;
+        let sobe = if quebrando { -1.0 } else { 0.0 };
+        let (c, ce, cc) = if vivo {
+            (CHEFE_COR.0, CHEFE_COR.1, CHEFE_COR.2)
+        } else {
+            CHEFE_CINZA
+        };
+        for (j, row) in FORMA.iter().enumerate() {
+            for (i, ch) in row.chars().enumerate() {
+                if ch != 'x' {
+                    continue;
+                }
+                let mut col = c;
+                if i <= 1 && (2..7).contains(&j) {
+                    col = cc;
+                }
+                if i >= 3 || j >= 7 {
+                    col = ce;
+                }
+                if vivo && i == 1 && j == 2 {
+                    col = CHEFE_COR.3;
+                }
+                if vivo && (onda - k as f64).abs() < 0.5 && i == 1 && (2..5).contains(&j) {
+                    col = CHEFE_COR.3;
+                }
+                let racha = (!vivo && (i + j) % 4 == 0)
+                    || (vivo && rachado && k == acesos - 1 && (i + j) % 5 == 1);
+                if racha {
+                    col = CHEFE_RACHA;
+                }
+                if quebrando {
+                    col = mix(col, 0xffffff, 0.7);
+                }
+                p.px(x + i as f64, y0 + j as f64 + sobe, col, 1.0);
+            }
+        }
+    }
+    p.a = 1.0;
+    for l in &v.lascas {
+        p.px(x0 + l.x, y0 + l.y, l.cor, 1.0 - l.t / 0.9);
     }
 }
 
@@ -6768,6 +7093,17 @@ fn blend(dst: u32, src: u32, a: f64) -> u32 {
 pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
     if out.len() < (w.max(0) * h.max(0)) as usize {
         return;
+    }
+    if let Some(v) = &hud.chefe {
+        let s = (HUD_PX * w as f64 / HUD_BASE).max(1.0);
+        let mut p = Pincel {
+            out: &mut *out,
+            w,
+            h,
+            s,
+            a: 1.0,
+        };
+        render_chefe(v, hud.t, w as f64 / s, &mut p);
     }
     if hud.visivel <= 0.0 && hud.lascas.is_empty() {
         return;
