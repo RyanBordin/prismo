@@ -311,6 +311,26 @@ impl Kind {
         artes()[self.idx()].regiao
     }
 
+    /// Chefe: tem a fileira de cristais de vida no alto da tela.
+    pub fn chefe(self) -> bool {
+        matches!(self, Kind::SapoArquimago)
+    }
+
+    /// Nome de mostrar (o do bestiário).
+    pub fn titulo(self) -> &'static str {
+        ARTES[self.idx()].nome
+    }
+
+    /// Vida cheia, em golpes de espada.
+    pub fn golpes(self) -> i32 {
+        self.stats().hp
+    }
+
+    /// Vida cheia, na conta do Mob.hp.
+    pub fn hp_max(self) -> f64 {
+        self.stats().hp as f64 * HP_POR_GOLPE
+    }
+
     /// Monstro forte (4 golpes ou mais): solta um coração inteiro de luz.
     pub fn forte(self) -> bool {
         self.stats().hp >= 4
