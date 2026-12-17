@@ -24,7 +24,7 @@
 //! Nascem nos pontos `m_<tipo>` do mapa; mapa de região sem pontos (praia,
 //! pântano, deserto, caverna) ganha os da região espalhados.
 
-use crate::bestiario::{ARTES, PAL, PX, QUADROS_POR_MONSTRO};
+use crate::bestiario::{artes, QUADROS_POR_MONSTRO};
 use crate::casa::Room;
 use crate::rng::{chance, rnd, rnd_range};
 use std::f64::consts::PI;
@@ -308,7 +308,7 @@ impl Kind {
     }
 
     pub fn regiao(self) -> &'static str {
-        ARTES[self.idx()].regiao
+        artes()[self.idx()].regiao
     }
 
     /// Monstro forte (4 golpes ou mais): solta um coração inteiro de luz.
@@ -1782,7 +1782,7 @@ impl Mob {
             // De fora, o corpo inteiro (o primeiro quadro andando é só a pedra).
             return (8.0, 20.0);
         }
-        let a = &ARTES[self.kind.idx()];
+        let a = &artes()[self.kind.idx()];
         (
             (a.meia_largura * ESCALA) as f64 - 2.0,
             (a.altura * ESCALA) as f64 - 2.0,
@@ -2115,13 +2115,10 @@ impl Mob {
                 c
             }
         };
-        let (s, n) = ARTES[self.kind.idx()].quadros[q];
-        let px = &PX[s as usize * 3..(s as usize + n as usize) * 3];
         let flip = self.face < 0.0;
-        for p in px.chunks_exact(3) {
-            let ax = p[0] as i32 - 128;
-            let ay = p[1] as i32 - 128;
-            let c = tint(PAL[p[2] as usize]);
+        for &(ax, ay, c) in &artes()[self.kind.idx()].quadros[q] {
+            let (ax, ay) = (ax as i32, ay as i32);
+            let c = tint(c);
             let bx = if flip { -ax - 1 } else { ax } * ESCALA + shake;
             let by = ay * ESCALA;
             for oy in 0..ESCALA {
@@ -2215,14 +2212,11 @@ impl Mob {
                 c
             }
         };
-        let (s, n) = ARTES[self.kind.idx()].quadros[q];
         debug_assert!(q < QUADROS_POR_MONSTRO);
-        let px = &PX[s as usize * 3..(s as usize + n as usize) * 3];
         let flip = self.face < 0.0;
-        for p in px.chunks_exact(3) {
-            let ax = p[0] as i32 - 128;
-            let ay = p[1] as i32 - 128;
-            let c = tint(PAL[p[2] as usize]);
+        for &(ax, ay, c) in &artes()[self.kind.idx()].quadros[q] {
+            let (ax, ay) = (ax as i32, ay as i32);
+            let c = tint(c);
             let bx = if flip { -ax - 1 } else { ax } * ESCALA + shake;
             let by = (ay + 1) * ESCALA - ESCALA + 1 - z;
             for oy in 0..ESCALA {

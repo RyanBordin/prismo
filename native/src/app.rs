@@ -1056,6 +1056,9 @@ impl App {
             self.next_activity = now + Duration::from_secs(1);
             self.sample_activity();
         }
+        // Exe de teste: PNG salvo em personagens/ aparece na hora (no exe
+        // normal não faz nada).
+        crate::personagens::vigiar();
         if std::env::var_os("PRISMO_SLEEP").is_some() && now >= self.next_sleep_cmd {
             // Usado para medir o consumo com ele dormindo.
             self.next_sleep_cmd = now + Duration::from_secs(1);

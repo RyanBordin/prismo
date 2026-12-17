@@ -229,6 +229,49 @@ fn paleta_do(lugar: &str) -> &'static Paleta {
     }
 }
 
+/// Pasta dos NPCs do mapa em personagens/npcs.
+pub fn regiao_npc(lugar: &str) -> &'static str {
+    match lugar {
+        "praia" => "praia",
+        "pantano" => "pantano",
+        "deserto" => "deserto",
+        "esgoto" => "esgoto",
+        _ => "rivera",
+    }
+}
+
+/// Os 6 quadros de um NPC: o desenho de personagens/npcs/<regiao>/<id>, ou,
+/// se ainda não tem, o sorteado pelo gerador. `id` é o ponto sem o "npc_"
+/// (ou "passante7").
+pub fn quadros_do_npc(lugar: &str, id: &str) -> (String, Vec<Vec<(i8, i8, u32)>>) {
+    let arte = format!("{}/{id}", regiao_npc(lugar));
+    if let Some(q) = crate::personagens::npc(&arte) {
+        return (arte, q.to_vec());
+    }
+    (arte, quadros_sorteados(lugar, id))
+}
+
+/// Os quadros que o gerador sorteia para o NPC (sem olhar a pasta).
+pub fn quadros_sorteados(lugar: &str, id: &str) -> Vec<Vec<(i8, i8, u32)>> {
+    let pal = paleta_do(lugar);
+    let passante = id
+        .strip_prefix("passante")
+        .map_or(false, |n| n.parse::<u32>().is_ok());
+    let p = if passante {
+        // Mesmo sorteio do `Povo::do_mapa` (que antes sorteia o lugar).
+        let mut d = Dado::new(id, 3);
+        let _ = (d.range(-90.0, 90.0), d.range(-70.0, 70.0));
+        sortear(&mut d, pal)
+    } else {
+        let n = format!("npc_{id}");
+        let mut d = Dado::new(&n, 1);
+        let mut p = sortear(&mut d, pal);
+        vestir(&mut p, id, &mut d);
+        p
+    };
+    (0..POSES.len()).map(|i| quadro(&p, i)).collect()
+}
+
 /// O sorteio de uma pessoa com as cores e os pesos da região.
 fn sortear(d: &mut Dado, pal: &Paleta) -> Pecas {
     use Acc::*;
@@ -861,6 +904,8 @@ pub enum Tipo {
     Npc {
         quadros: Vec<Vec<(i8, i8, u32)>>,
         jeito: Jeito,
+        /// Onde está o desenho em personagens/npcs ("rivera/padaria").
+        arte: String,
     },
     Gato {
         pal: [u32; 3],
@@ -1499,7 +1544,9 @@ impl Pessoa {
     pub fn pixels(&self, scale: i32) -> Vec<(i32, i32, u32)> {
         let s = scale.max(1);
         match &self.tipo {
-            Tipo::Npc { quadros, .. } => {
+            Tipo::Npc { quadros, arte, .. } => {
+                // O exe de teste recarrega a pasta: o desenho novo vale na hora.
+                let quadros = crate::personagens::npc(arte).unwrap_or(quadros);
                 let i = if self.andando() {
                     ANDA[((self.passo / 5.0) as usize) % 4]
                 } else {
@@ -1557,7 +1604,8 @@ impl Pessoa {
     /// Altura do desenho (pixels do mapa), para o balão ficar em cima.
     pub fn altura(&self, scale: i32) -> i32 {
         match &self.tipo {
-            Tipo::Npc { quadros, .. } => {
+            Tipo::Npc { quadros, arte, .. } => {
+                let quadros = crate::personagens::npc(arte).unwrap_or(quadros);
                 let top = quadros[0].iter().map(|p| p.1 as i32).min().unwrap_or(-15);
                 (1 - top) * scale
             }
@@ -1589,11 +1637,12 @@ impl Povo {
                 let mut d = Dado::new(n, 1);
                 let mut p = sortear(&mut d, pal);
                 vestir(&mut p, papel, &mut d);
-                let quadros = (0..POSES.len()).map(|i| quadro(&p, i)).collect();
+                let (arte, quadros) = quadros_do_npc(room.data.name, papel);
                 let (nome, fala) = nome_e_fala(papel);
                 let tipo = Tipo::Npc {
                     quadros,
                     jeito: jeito_npc(papel),
+                    arte,
                 };
                 gente.push(Pessoa::new(
                     n.to_string(),
@@ -1657,12 +1706,13 @@ impl Povo {
                 let Some((x, y)) = livre_perto(room, lx + ox, ly + oy, 60.0) else {
                     continue;
                 };
-                let p = sortear(&mut d, pal);
-                let quadros = (0..POSES.len()).map(|i| quadro(&p, i)).collect();
+                let _ = sortear(&mut d, pal);
+                let (arte, quadros) = quadros_do_npc(room.data.name, &id);
                 let fala = falas[k % falas.len()];
                 let tipo = Tipo::Npc {
                     quadros,
                     jeito: Jeito::Passante,
+                    arte,
                 };
                 gente.push(Pessoa::new(
                     id,

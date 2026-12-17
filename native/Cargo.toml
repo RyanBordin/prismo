@@ -9,7 +9,10 @@ publish = false
 [features]
 # Exe de teste: lê os mapas direto de pixelartpack/mapas e recarrega quando
 # o arquivo muda (para editar no Tiled e ver na hora).
-mapas-ao-vivo = ["dep:png", "dep:roxmltree"]
+mapas-ao-vivo = ["dep:png", "dep:roxmltree", "personagens-ao-vivo"]
+# Exe de teste: lê os sprites da pasta personagens/ e recarrega quando um PNG
+# muda (para editar no Aseprite e ver na hora). Vem junto com mapas-ao-vivo.
+personagens-ao-vivo = ["dep:png"]
 
 [dependencies]
 # Os fundos dos mapas grandes (floresta, jardim) vão comprimidos no exe.
@@ -54,6 +57,9 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+png = "0.17"
 
 [build-dependencies]
 miniz_oxide = "0.8"
