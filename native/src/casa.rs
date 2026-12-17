@@ -2886,6 +2886,7 @@ pub fn render_world(house: &House, look: &Look, out: &mut Vec<u32>) {
             px: l.pixels(house.fx_clock),
         });
     }
+    sprites.extend(sprites_da_quest(house));
     let blink = house.hit_cool > 0.0 && (house.hit_cool * 14.0) as i64 % 2 == 1;
     let cat = (!blink).then_some(&house.cat);
     if house.place() == crate::torre::TOPO {
@@ -2904,6 +2905,104 @@ pub fn render_world(house: &House, look: &Look, out: &mut Vec<u32>) {
         return;
     }
     render_view_with(&house.room, cat, look, house.view(), &mut sprites, out);
+}
+
+/// A quest do BMO na tela: o Rufus no capacho (com "Zzz", "?" ou "!"), a
+/// vara encostada na janela do Otto de noite e o que o gato leva na boca
+/// (a vara, com a linha na água quando pesca, ou a carpa).
+pub fn sprites_da_quest(house: &House) -> Vec<Sprite> {
+    use crate::quest::{TEM_CARPA, TEM_VARA};
+    let mut out = Vec::new();
+    let noite = house.noite_aqui();
+    let tem_vara = house.quest.tem(TEM_VARA);
+    let tem_carpa = house.quest.tem(TEM_CARPA);
+    const BAMBU: u32 = 0xc9a24a;
+    const BAMBU_E: u32 = 0x8a6a2a;
+    if let Some(o) = house.oficina_aqui() {
+        let (rx, ry) = (o.rufus.0.round() as i32, o.rufus.1.round() as i32);
+        let mut px: Vec<(i32, i32, u32, f64)> = crate::bmo::rufus_pixels(o.cao, house.fx_clock)
+            .into_iter()
+            .map(|(dx, dy, c)| (rx + dx, ry + dy, c, 1.0))
+            .collect();
+        let sinal = match o.cao {
+            crate::bmo::Cao::Dorme => Some((&["###", "..#", ".#.", "#..", "###"][..], 0xdfe8ff)),
+            crate::bmo::Cao::Ouviu(_) => Some((&["###", "..#", ".##", "...", ".#."][..], 0xffffff)),
+            crate::bmo::Cao::Late(_) => Some((&[".#.", ".#.", ".#.", "...", ".#."][..], 0xff6a5a)),
+            crate::bmo::Cao::Acordado => None,
+        };
+        if let Some((rows, cor)) = sinal {
+            let sobe = if o.cao == crate::bmo::Cao::Dorme {
+                ((house.fx_clock * 1.5).sin() * 2.0).round() as i32
+            } else {
+                0
+            };
+            for (y, r) in rows.iter().enumerate() {
+                for (x, ch) in r.bytes().enumerate() {
+                    if ch == b'#' {
+                        px.push((rx + 4 + x as i32, ry - 14 + y as i32 + sobe, cor, 0.9));
+                    }
+                }
+            }
+        }
+        out.push(Sprite { depth: ry, px });
+        // A vara velha encostada do lado da janela (só de noite).
+        if noite && !tem_vara && !tem_carpa {
+            let (vx, vy) = (o.vara.0.round() as i32, o.vara.1.round() as i32);
+            let mut px = Vec::new();
+            for k in 0..22 {
+                px.push((vx + k / 4, vy - k, if k % 5 == 4 { BAMBU_E } else { BAMBU }, 1.0));
+            }
+            px.push((vx + 6, vy - 22, 0xe8e8e8, 0.8));
+            out.push(Sprite { depth: vy, px });
+        }
+    }
+    // Na boca do gato.
+    let c = &house.cat;
+    if tem_vara || tem_carpa {
+        let (mx, mz) = c.mouth();
+        let (bx, by) = ((c.x + mx).round() as i32, (c.y - mz).round() as i32);
+        let f = c.face;
+        let mut px = Vec::new();
+        if tem_vara {
+            // A vara sai da boca para a frente e para cima.
+            for k in 0..18 {
+                px.push((bx + f * k, by - k / 2, if k % 6 == 5 { BAMBU_E } else { BAMBU }, 1.0));
+            }
+            let ponta = (bx + f * 17, by - 8);
+            if let Some((t, _, _)) = house.pesca {
+                // A linha até a água e a boia balançando.
+                let (lx, ly) = (ponta.0 + f * 10, c.y.round() as i32 + 2);
+                for k in 0..=12 {
+                    let tt = k as f64 / 12.0;
+                    let x = ponta.0 + ((lx - ponta.0) as f64 * tt).round() as i32;
+                    let y = ponta.1 + ((ly - ponta.1) as f64 * tt * tt).round() as i32;
+                    px.push((x, y, 0xe8e8e8, 0.7));
+                }
+                let bob = ((t * 5.0).sin() * 1.2).round() as i32;
+                px.push((lx, ly + bob, 0xff5a4a, 1.0));
+                px.push((lx, ly + bob - 1, 0xffffff, 1.0));
+            }
+        }
+        if tem_carpa {
+            // A carpa atravessada na boca, balançando o rabo.
+            let abana = if (house.fx_clock * 7.0).sin() > 0.0 { 1 } else { 0 };
+            for k in -3i32..=3 {
+                let cor = if k == 0 { 0xfbf2e4 } else { 0xf08a3c };
+                px.push((bx + k, by + 1, cor, 1.0));
+                if k.abs() <= 1 {
+                    px.push((bx + k, by, 0xf08a3c, 1.0));
+                    px.push((bx + k, by + 2, 0xf08a3c, 1.0));
+                }
+            }
+            px.push((bx - 4 * f, by + abana, 0xb5652a, 1.0));
+            px.push((bx - 4 * f, by + 1 + abana, 0xb5652a, 1.0));
+        }
+        out.push(Sprite {
+            depth: c.y.round() as i32 + 1,
+            px,
+        });
+    }
+    out
 }
 
 /// O povo que aparece na câmera (NPCs e gatos), com o balãozinho de quem
@@ -3294,6 +3393,10 @@ pub struct House {
     pub lago: Option<crate::bmo::Lago>,
     /// A briga do cais: a próxima fala e quanto falta para ela (s).
     briga: (usize, f64),
+    /// A oficina do Otto (a vara e o Rufus), só na cidade.
+    pub oficina: Option<crate::bmo::Oficina>,
+    /// Pescando na fonte: há quanto tempo e de onde o gato não pode sair.
+    pub pesca: Option<(f64, f64, f64)>,
 }
 
 /// Uma centelha de luz no chão: o que sobra de um monstro. Fica boiando
@@ -3627,6 +3730,8 @@ impl House {
             quest_mudou: false,
             lago: None,
             briga: (0, 0.0),
+            oficina: None,
+            pesca: None,
             #[cfg(feature = "mapas-ao-vivo")]
             watch: _w,
         })
@@ -4021,6 +4126,8 @@ impl House {
         self.spawn_mobs();
         self.povo = crate::povo::Povo::do_mapa(&self.room, self.noite_aqui());
         self.lago = crate::bmo::Lago::do_mapa(&self.room);
+        self.oficina = crate::bmo::Oficina::do_mapa(&self.room);
+        self.pesca = None;
         self.arrived();
         true
     }
@@ -4723,15 +4830,36 @@ impl House {
         }) else {
             return;
         };
-        if !self.go_to(d.dest, d.arrive) {
-            if d.dest == DEEP_CAVE {
-                self.notice = Some((
-                    "Uma grade de ferro, trancada. Precisa de uma chave.".to_string(),
-                    3.0,
-                ));
-                self.door_cool = 2.5;
+        // A grade da caverna: o gato preto abre com o lockpick do BMO (sem
+        // humanos por perto) e, aberta, ela dá na masmorra.
+        if d.dest == DEEP_CAVE {
+            use crate::quest::{GRADE_ABERTA, PRETO_LIBERADO};
+            let preto = self.cat.classe == crate::classes::Classe::Assassino;
+            if self.quest.tem(GRADE_ABERTA) {
+                self.comeca_masmorra();
                 return;
             }
+            if preto && !self.humanos_perto() {
+                self.liga(GRADE_ABERTA);
+                self.comeca_masmorra();
+                self.notice = Some((
+                    "Clique, clique... a grade abriu. Para lá é a masmorra.".to_string(),
+                    3.5,
+                ));
+                return;
+            }
+            let texto = if preto {
+                "Tem humanos por perto. Melhor abrir a grade sem ninguém olhando."
+            } else if self.quest.tem(PRETO_LIBERADO) {
+                "Uma grade de ferro, trancada. O gato preto sabe abrir fechaduras."
+            } else {
+                "Uma grade de ferro, trancada. Precisa de uma chave."
+            };
+            self.notice = Some((texto.to_string(), 3.0));
+            self.door_cool = 2.5;
+            return;
+        }
+        if !self.go_to(d.dest, d.arrive) {
             let place = match d.dest {
                 "praia" => "a praia",
                 "pantano" => "o pântano",
@@ -5084,6 +5212,15 @@ impl House {
         if self.quest != antes {
             self.quest_mudou = true;
         }
+        let liberou = !antes.tem(crate::quest::PRETO_LIBERADO)
+            && self.quest.tem(crate::quest::PRETO_LIBERADO);
+        if liberou {
+            self.notice = Some((
+                format!("{nome}: {texto} O BMO entrou para a turma: o gato preto apareceu no menu."),
+                7.0,
+            ));
+            return true;
+        }
         self.notice = Some((format!("{nome}: {texto}"), 4.5));
         true
     }
@@ -5098,6 +5235,78 @@ impl House {
     /// É noite aqui? (Só ao ar livre: dentro de casa e na caverna não.)
     pub fn noite_aqui(&self) -> bool {
         self.ao_ar_livre() && crate::tempo::e_noite(crate::tempo::hora())
+    }
+
+    /// A oficina do Otto, se o gato está no mapa dela.
+    pub fn oficina_aqui(&self) -> Option<&crate::bmo::Oficina> {
+        self.oficina.as_ref().filter(|o| o.mapa == self.room.data.name)
+    }
+
+    /// Tecla de ação da quest do BMO: pegar a vara na janela do Otto ou
+    /// jogar a linha na fonte. Devolve se fez alguma coisa.
+    fn acao_da_quest(&mut self) -> bool {
+        use crate::quest::{TEM_CARPA, TEM_VARA};
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        let noite = self.noite_aqui();
+        let livre = !self.quest.tem(TEM_VARA) && !self.quest.tem(TEM_CARPA);
+        if let Some(o) = self.oficina_aqui() {
+            if noite && livre && (o.vara.0 - cx).hypot(o.vara.1 - cy) < 20.0 {
+                if o.luz_acesa() {
+                    self.notice = Some((
+                        "A luz da casa do Otto está acesa. Melhor esperar.".to_string(),
+                        2.6,
+                    ));
+                } else {
+                    self.liga(TEM_VARA);
+                    self.notice = Some((
+                        "%n pegou a vara velha do Otto na boca.".to_string(),
+                        3.0,
+                    ));
+                }
+                return true;
+            }
+        }
+        let na_beira = self
+            .lago_aqui()
+            .map_or(false, |l| l.agua_perto(cx, cy, 24.0));
+        if self.quest.tem(TEM_VARA) && na_beira && self.pesca.is_none() {
+            if noite {
+                self.pesca = Some((0.0, cx, cy));
+                self.notice = Some((
+                    "%n joga a linha na fonte... (fica paradinho)".to_string(),
+                    2.5,
+                ));
+            } else {
+                self.enxota();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Pego pescando de dia: o Guarda Marco vem correndo, enxota o gato da
+    /// praça e a vara volta para a janela do Otto.
+    fn enxota(&mut self) {
+        self.quest.desliga(crate::quest::TEM_VARA);
+        self.quest_mudou = true;
+        self.pesca = None;
+        let grito =
+            crate::bmo::como_o_gato_ouve("Ei! Pescar na fonte é proibido! Xô, gato!", &self.quest);
+        self.notice = Some((
+            format!("Guarda Marco: {grito} (a vara volta para o Otto)"),
+            4.0,
+        ));
+        if let Some((fx, fy)) = self.lago_aqui().map(|l| (l.cx, l.cy)) {
+            let (dx, dy) = (self.cat.x - fx, self.cat.y - fy);
+            let d = dx.hypot(dy).max(1.0);
+            let (tx, ty) = (fx + dx / d * 300.0, fy + dy / d * 300.0);
+            if let Some((x, y)) = crate::povo::livre_perto(&self.room, tx, ty, 200.0) {
+                self.cat.x = x;
+                self.cat.y = y;
+                self.follow_cam(0.0, true);
+                self.fade = 0.8;
+            }
+        }
     }
 
     /// A fonte com as carpas, se o gato está no mapa dela.
@@ -5155,6 +5364,52 @@ impl House {
             }
         }
         self.step_briga(dt, noite);
+        // A oficina do Otto: o Rufus escuta.
+        let escondido = self.cat.na_moita;
+        let evento = self
+            .oficina
+            .as_mut()
+            .filter(|o| o.mapa == nome)
+            .and_then(|o| o.step(dt, noite, (cx, cy), escondido));
+        match evento {
+            Some(crate::bmo::NaOficina::Ouviu) => {
+                if self.notice.is_none() {
+                    self.notice = Some(("Rufus: ? (levanta a cabeça)".to_string(), 2.0));
+                }
+            }
+            Some(crate::bmo::NaOficina::Latiu) => {
+                self.notice = Some((
+                    "Rufus: Au! Au! Au! (a luz da casa do Otto acende)".to_string(),
+                    3.5,
+                ));
+            }
+            None => {}
+        }
+        // Pescando: parado na beira, a carpa morde.
+        if let Some((t, x0, y0)) = self.pesca {
+            if (cx - x0).hypot(cy - y0) > 3.0 {
+                self.pesca = None;
+                self.notice = Some(("A linha mexeu e a carpa fugiu.".to_string(), 2.2));
+            } else if !noite {
+                self.enxota();
+            } else if t + dt >= crate::bmo::PESCA {
+                self.pesca = None;
+                self.quest.desliga(crate::quest::TEM_VARA);
+                self.liga(crate::quest::TEM_CARPA);
+                self.quest_mudou = true;
+                if let Some(l) = self.lago.as_mut() {
+                    l.pesca_uma();
+                    l.ondas.push((x0, y0, 0.0));
+                }
+                self.notice = Some((
+                    "%n pescou uma carpa! (leva na boca; a vara fica encostada na fonte)"
+                        .to_string(),
+                    4.0,
+                ));
+            } else {
+                self.pesca = Some((t + dt, x0, y0));
+            }
+        }
     }
 
     /// O Ben e a Lou brigando no cais: parado perto dos dois, o Prismo
@@ -5426,7 +5681,7 @@ impl House {
             c.guarding = false;
             c.aiming = None;
         }
-        if self.manual && inp.action && self.talk() {
+        if self.manual && inp.action && (self.acao_da_quest() || self.talk()) {
             inp.action = false;
         }
         // Lugares altos: correndo (Shift, ou RT) na direção de algo alto,

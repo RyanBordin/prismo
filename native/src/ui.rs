@@ -235,7 +235,6 @@ enum Id {
     Resume,
     City,
     Adventure,
-    Masmorra,
     Prismo,
     Room,
     Ball,
@@ -384,7 +383,6 @@ impl Ui {
                 if s.has_city && !s.in_city {
                     v.push(item(Id::City, "Passear em Rivera"));
                 }
-                v.push(item(Id::Masmorra, "Masmorra"));
                 v.push(item(Id::Prismo, &s.name));
                 if !s.in_city {
                     v.push(item(Id::Room, "Quarto"));
@@ -405,7 +403,6 @@ impl Ui {
                         v.push(item(Id::City, "Passear em Rivera"));
                     }
                 }
-                v.push(item(Id::Masmorra, "Masmorra"));
                 v.push(item(Id::Prismo, &s.name));
                 // O editor e a bolinha são do quarto.
                 if !s.in_city {
@@ -656,11 +653,6 @@ impl Ui {
             Id::Adventure if press => {
                 self.stack.clear();
                 out.push(Action::Adventure);
-                out.push(Action::Resume);
-            }
-            Id::Masmorra if press => {
-                self.stack.clear();
-                out.push(Action::Masmorra);
                 out.push(Action::Resume);
             }
             Id::Prismo if press => self.push(Screen::Prismo),

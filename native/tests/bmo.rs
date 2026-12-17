@@ -88,6 +88,17 @@ fn pracinha() -> &'static RoomData {
     objects.push(casa("prefeitura", livre(base, -150.0, -40.0)));
     objects.push(casa("casa_centro_7", livre(base, -150.0, -10.0)));
     objects.push(casa("casa_centro_8", livre(base, 200.0, -60.0)));
+    let m = livre(base, -40.0, 80.0);
+    objects.push(ObjData {
+        name: "arbusto",
+        kind: "livre",
+        x: m.0 - 10,
+        y: m.1 - 16,
+        w: 20,
+        h: 16,
+        foot: -1,
+        px: rle(20, 16, |_, _| ip),
+    });
     let mut points: Vec<(&'static str, i32, i32)> = base
         .points
         .iter()
@@ -220,6 +231,100 @@ fn as_carpas_nadam_longe_da_beira_e_pulam_na_patada() {
 }
 
 #[test]
+fn a_oficina_do_otto_tem_vara_rufus_e_moitas() {
+    let city = pracinha();
+    let d = bmo::com_quest(city);
+    let nomes: Vec<&str> = d.points.iter().map(|p| p.0).collect();
+    assert!(nomes.contains(&bmo::VARA) && nomes.contains(&bmo::RUFUS));
+    let moitas = bmo::moitas_da_oficina(city);
+    assert!(moitas.len() >= 5, "caminho de moitas até a janela");
+    assert!(moitas.iter().all(|m| prismo::casa::esconde(m.name)));
+    assert_eq!(
+        d.objects.len(),
+        city.objects.len() + moitas.len(),
+        "as moitas entram na cidade"
+    );
+}
+
+#[test]
+fn o_rufus_escuta_e_late() {
+    use bmo::{Cao, NaOficina, Oficina};
+    let room = Room::new(bmo::com_quest(pracinha()));
+    let mut o = Oficina::do_mapa(&room).unwrap();
+    let (rx, ry) = o.rufus;
+    let dt = 1.0 / 30.0;
+    // De dia ele está acordado e não liga.
+    assert_eq!(o.step(dt, false, (rx + 10.0, ry), false), None);
+    assert_eq!(o.cao, Cao::Acordado);
+    // De noite dorme; andando devagar longe (50 px) ele não escuta.
+    o.step(dt, true, (rx + 50.0, ry), false);
+    assert_eq!(o.cao, Cao::Dorme);
+    let mut x = rx + 50.0;
+    for _ in 0..30 {
+        x += 30.0 * dt;
+        assert_eq!(o.step(dt, true, (x, ry + 50.0), false), None);
+    }
+    // Correndo a 70 px dele: "?".
+    let mut ev = Vec::new();
+    let mut x = rx - 70.0;
+    for _ in 0..12 {
+        x += 80.0 * dt;
+        if let Some(e) = o.step(dt, true, (x, ry + 30.0), false) {
+            ev.push(e);
+        }
+    }
+    assert_eq!(ev.first(), Some(&NaOficina::Ouviu), "{ev:?}");
+    // Parado: o "?" passa e ele volta a dormir.
+    for _ in 0..120 {
+        o.step(dt, true, (x, ry + 30.0), false);
+    }
+    assert_eq!(o.cao, Cao::Dorme);
+    // Dentro da moita, nem correndo ele escuta.
+    for _ in 0..30 {
+        x += 80.0 * dt;
+        assert_eq!(o.step(dt, true, (x, ry + 30.0), true), None);
+    }
+    // Correndo de novo e continuando: "?" e depois "!", com a luz acesa.
+    let mut ev = Vec::new();
+    let mut x = rx - 70.0;
+    o.step(dt, true, (x, ry + 30.0), false);
+    for _ in 0..60 {
+        x += 80.0 * dt;
+        if x > rx + 70.0 {
+            x = rx - 70.0;
+            o.step(dt, true, (x, ry + 30.0), true);
+        }
+        if let Some(e) = o.step(dt, true, (x, ry + 30.0), false) {
+            ev.push(e);
+        }
+    }
+    assert!(ev.contains(&NaOficina::Latiu), "{ev:?}");
+    assert!(o.luz_acesa());
+    // Late 20 s e volta a dormir.
+    for _ in 0..(21 * 30) {
+        o.step(dt, true, (x, ry + 30.0), true);
+    }
+    assert_eq!(o.cao, Cao::Dorme);
+    assert!(!bmo::rufus_pixels(Cao::Dorme, 0.0).is_empty());
+}
+
+#[test]
+fn a_carpa_para_o_bmo_libera_o_preto() {
+    use prismo::quest::*;
+    let mut q = Quest::default();
+    assert!(!q.cor_liberada(COR_PRETO));
+    let t = bmo::fala("gato_de_rua1", true, false, &mut q).unwrap();
+    assert!(t.contains("Fssst"));
+    assert!(!q.cor_liberada(COR_PRETO));
+    q.liga(TEM_CARPA);
+    bmo::fala("gato_de_rua1", false, false, &mut q).unwrap();
+    assert!(q.cor_liberada(COR_PRETO), "o BMO entrou para a turma");
+    assert!(!q.tem(TEM_CARPA), "a carpa foi comida");
+    let t = bmo::fala("gato_de_rua1", true, false, &mut q).unwrap();
+    assert!(t.contains("turma"));
+}
+
+#[test]
 fn falas_da_quest_em_ilegivel() {
     let mut q = Quest::default();
     let t = bmo::fala("npc_ben", false, false, &mut q).unwrap();
@@ -276,4 +381,110 @@ fn filme_das_carpas() {
         }
         std::fs::write(format!("{pasta}/carpas{:03}.ppm", f / 4), out).unwrap();
     }
+}
+
+/// A quest inteira no jogo de verdade (precisa do pack com Rivera e a
+/// caverna dos fundos; sem ele, pula): de noite pega a vara do Otto,
+/// pesca uma carpa, dá para o BMO, vira o preto e abre a grade. De dia, o
+/// Guarda Marco enxota.
+#[test]
+fn a_quest_inteira_no_jogo() {
+    use prismo::casa::{House, Input};
+    use prismo::quest::*;
+    if !prismo::casa::available()
+        || !House::map_exists("rivera")
+        || !House::map_exists("caverna")
+    {
+        eprintln!("sem Rivera e a caverna neste build: pulando");
+        return;
+    }
+    let noite = prismo::tempo::periodo_do_id("noite").unwrap();
+    let dia = prismo::tempo::periodo_do_id("dia").unwrap();
+    prismo::tempo::escolhe_periodo(noite);
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(h.go_to("rivera", "entrada"));
+    let parado = Input::default();
+    let acao = Input {
+        action: true,
+        ..Default::default()
+    };
+    let vai = |h: &mut House, (x, y): (f64, f64)| {
+        let (x, y) = livre_perto(&h.room, x, y, 30.0).expect("chão livre");
+        h.cat.x = x;
+        h.cat.y = y;
+        h.notice = None;
+        h.step(1.0 / 60.0, &Input::default());
+    };
+    h.step(1.0 / 60.0, &parado);
+    assert!(h.povo.noite);
+    assert!(!h.povo.gente.iter().any(|p| p.id == "npc_marco"));
+    let lago = h.lago_aqui().expect("a fonte das carpas");
+    let (fx, fy) = (lago.cx, lago.cy);
+    let b = h.povo.gente.iter().find(|p| p.id == "gato_de_rua1").unwrap();
+    assert!((b.x - fx).hypot(b.y - fy) < 120.0, "BMO na fonte");
+    // A vara na janela do Otto (passando pelas moitas, sem acordar o Rufus).
+    let vara = h.oficina_aqui().expect("a oficina do Otto").vara;
+    vai(&mut h, vara);
+    h.step(1.0 / 60.0, &acao);
+    assert!(h.quest.tem(TEM_VARA), "{:?}", h.notice);
+    // Na beira da fonte, joga a linha e espera parado.
+    let beira = (0..64)
+        .flat_map(|k| {
+            let a = k as f64 / 64.0 * std::f64::consts::TAU;
+            (0..40).map(move |r| (fx + a.cos() * (30.0 + r as f64 * 3.0), fy + a.sin() * (30.0 + r as f64 * 3.0)))
+        })
+        .find(|&(x, y)| {
+            h.room.open_at(x as i32, y as i32)
+                && h.lago_aqui().unwrap().agua_perto(x, y, 20.0)
+        })
+        .expect("beira andável");
+    vai(&mut h, beira);
+    h.step(1.0 / 60.0, &acao);
+    assert!(h.pesca.is_some(), "{:?}", h.notice);
+    for _ in 0..200 {
+        h.step(1.0 / 60.0, &parado);
+    }
+    assert!(h.quest.tem(TEM_CARPA) && !h.quest.tem(TEM_VARA), "{:?}", h.notice);
+    // Leva a carpa para o BMO.
+    let b = h.povo.gente.iter().find(|p| p.id == "gato_de_rua1").unwrap();
+    let bp = (b.x + 8.0, b.y);
+    vai(&mut h, bp);
+    h.step(1.0 / 60.0, &acao);
+    assert!(h.quest.cor_liberada(COR_PRETO), "{:?}", h.notice);
+    assert!(h.quest_mudou || h.quest.tem(PRETO_LIBERADO));
+    // De dia, pescando, o Guarda Marco enxota e a vara volta.
+    prismo::tempo::escolhe_periodo(dia);
+    h.quest.liga(TEM_VARA);
+    h.step(1.0 / 60.0, &parado);
+    assert!(h.povo.gente.iter().any(|p| p.id == "npc_marco"), "Marco de dia");
+    vai(&mut h, beira);
+    h.step(1.0 / 60.0, &acao);
+    assert!(!h.quest.tem(TEM_VARA), "{:?}", h.notice);
+    assert!((h.cat.x - fx).hypot(h.cat.y - fy) > 150.0, "enxotado da praça");
+    // A grade da caverna: só o gato preto abre, e ela dá na masmorra.
+    prismo::tempo::escolhe_periodo(0);
+    assert!(h.go_to("caverna", "entrada"));
+    h.mobs.clear();
+    let grade = *h
+        .doors()
+        .iter()
+        .find(|d| d.dest == prismo::casa::DEEP_CAVE)
+        .expect("a grade");
+    let meio = ((grade.x + grade.w / 2) as f64, (grade.y + grade.h / 2) as f64);
+    h.cat.x = meio.0;
+    h.cat.y = meio.1;
+    h.step(1.0 / 60.0, &parado);
+    assert!(!h.quest.tem(GRADE_ABERTA), "o laranja não abre");
+    h.set_classe(prismo::classes::Classe::Assassino);
+    for _ in 0..200 {
+        h.step(1.0 / 60.0, &parado);
+        if h.nivel_masmorra().is_some() {
+            break;
+        }
+        h.cat.x = meio.0;
+        h.cat.y = meio.1;
+    }
+    assert!(h.quest.tem(GRADE_ABERTA), "{:?}", h.notice);
+    assert_eq!(h.nivel_masmorra(), Some(1), "a grade dá na masmorra");
 }

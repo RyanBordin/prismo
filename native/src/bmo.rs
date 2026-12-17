@@ -72,6 +72,12 @@ pub const MORADORES: [Morador; 6] = [
     },
 ];
 
+/// Onde a vara velha do Otto fica encostada de noite (do lado da oficina).
+pub const VARA: &str = "vara_otto";
+
+/// O capacho da oficina, onde o Rufus dorme.
+pub const RUFUS: &str = "rufus";
+
 /// Os pescadores do cais viram o Ben e a Lou.
 const PESCADORES: [&str; 2] = ["npc_pescador1", "npc_pescador2"];
 
@@ -127,8 +133,42 @@ pub fn pontos_da_quest(city: &RoomData) -> Vec<(&'static str, i32, i32)> {
     }
     if let Some(o) = obj("casa_cais_359") {
         v.push(("npc_otto@dia", porta(o).0, porta(o).1));
+        let (jx, jy) = janela(o);
+        v.push((VARA, jx, jy));
+        v.push((RUFUS, porta(o).0 - 14, o.y + o.h + 4));
     }
     v
+}
+
+/// A janela do lado da oficina do Otto, onde a vara fica de noite.
+fn janela(o: &ObjData) -> (i32, i32) {
+    (o.x + o.w + 6, o.y + o.h - 4)
+}
+
+/// Moitas em volta da oficina do Otto: um caminho escondido do mato até
+/// a janela da vara (cópias de uma moita que já existe na cidade).
+pub fn moitas_da_oficina(city: &RoomData) -> Vec<ObjData> {
+    let Some(o) = city.objects.iter().find(|o| o.name == "casa_cais_359") else {
+        return Vec::new();
+    };
+    let Some(m) = city
+        .objects
+        .iter()
+        .filter(|m| crate::casa::esconde(m.name) && m.h >= 14 && m.w <= 40)
+        .min_by_key(|m| (!m.name.starts_with("arbusto"), m.w))
+    else {
+        return Vec::new();
+    };
+    let (jx, jy) = janela(o);
+    // Da janela para o lado de fora, em zigue-zague, uma a cada ~22 px.
+    [(10, 8), (30, -4), (50, 10), (70, -2), (16, -22), (90, 8)]
+        .iter()
+        .map(|&(dx, dy)| ObjData {
+            x: jx + dx - m.w / 2,
+            y: jy + dy - m.h + 4,
+            ..*m
+        })
+        .collect()
 }
 
 fn leak<T>(v: Vec<T>) -> &'static [T] {
@@ -152,8 +192,11 @@ pub fn com_quest(city: &'static RoomData) -> &'static RoomData {
         .copied()
         .collect();
     points.extend(novos);
+    let mut objects = city.objects.to_vec();
+    objects.extend(moitas_da_oficina(city));
     let nova: &'static RoomData = Box::leak(Box::new(RoomData {
         points: leak(points),
+        objects: leak(objects),
         ..*city
     }));
     feitos.push((chave, nova));
@@ -236,6 +279,17 @@ pub fn fala(id: &str, noite: bool, perto_da_fonte: bool, quest: &mut Quest) -> O
     let base = id.trim_end_matches(|c: char| c.is_ascii_digit());
     let humano = |t: &str, q: &Quest| Some(como_o_gato_ouve(t, q));
     match base {
+        "gato_de_rua" if id == "gato_de_rua1" && quest.tem(crate::quest::TEM_CARPA) => {
+            quest.desliga(crate::quest::TEM_CARPA);
+            quest.liga(crate::quest::PRETO_LIBERADO);
+            Some(
+                "Mrrrau! (come a carpa inteirinha; o bando para de chiar e te cerca ronronando)"
+                    .to_string(),
+            )
+        }
+        "gato_de_rua" if id == "gato_de_rua1" && quest.tem(crate::quest::PRETO_LIBERADO) => {
+            Some("Prrr. (encosta a cabeça na sua: você é da turma agora)".to_string())
+        }
         "gato_de_rua" if id == "gato_de_rua1" => Some(if noite {
             quest.liga(crate::quest::VIU_BMO_FONTE);
             "Fssst! (olha a carpa, olha para você, olha a carpa de novo)".to_string()
@@ -292,6 +346,171 @@ pub fn fala(id: &str, noite: bool, perto_da_fonte: bool, quest: &mut Quest) -> O
         ),
         _ => None,
     }
+}
+
+// --- A oficina do Otto: a vara e o Rufus -------------------------------------
+
+/// O que o Rufus está fazendo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cao {
+    /// Dormindo no capacho ("Zzz").
+    Dorme,
+    /// Ouviu alguma coisa: levanta a cabeça ("?") pelo tempo que falta.
+    Ouviu(f64),
+    /// Latindo, com a luz da casa do Otto acesa, pelo tempo que falta.
+    Late(f64),
+    /// De dia: acordado, deitado do lado do Otto.
+    Acordado,
+}
+
+/// Quanto o Rufus escuta (px): correndo 6 tiles, andando 2.
+pub const OUVE_CORRENDO: f64 = 96.0;
+pub const OUVE_ANDANDO: f64 = 32.0;
+/// Quanto tempo o "?" fica no ar, e quanto ele late.
+pub const DESCONFIA: f64 = 3.0;
+pub const LATINDO: f64 = 20.0;
+/// Velocidade (px/s) acima da qual o gato está correndo.
+const CORRE: f64 = 55.0;
+
+pub struct Oficina {
+    pub mapa: &'static str,
+    pub vara: (f64, f64),
+    pub rufus: (f64, f64),
+    pub cao: Cao,
+    /// O tempo desde o "?" (dá um respiro antes de latir).
+    ouvindo: f64,
+    ultimo: Option<(f64, f64)>,
+}
+
+/// O que aconteceu na oficina neste passo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NaOficina {
+    Ouviu,
+    Latiu,
+}
+
+impl Oficina {
+    pub fn do_mapa(room: &Room) -> Option<Oficina> {
+        let ponto = |n: &str| {
+            room.data
+                .points
+                .iter()
+                .find(|p| p.0 == n)
+                .map(|p| (p.1 as f64, p.2 as f64))
+        };
+        Some(Oficina {
+            mapa: room.data.name,
+            vara: ponto(VARA)?,
+            rufus: ponto(RUFUS)?,
+            cao: Cao::Acordado,
+            ouvindo: 0.0,
+            ultimo: None,
+        })
+    }
+
+    /// A luz da casa do Otto está acesa (o Rufus latiu)?
+    pub fn luz_acesa(&self) -> bool {
+        matches!(self.cao, Cao::Late(_))
+    }
+
+    /// Um passo. `gato`: onde está o Prismo; `escondido`: dentro da moita
+    /// (andar ali não faz barulho).
+    pub fn step(
+        &mut self,
+        dt: f64,
+        noite: bool,
+        gato: (f64, f64),
+        escondido: bool,
+    ) -> Option<NaOficina> {
+        // Pulo grande (trocou de mapa, foi enxotado): não é barulho.
+        let vel = self.ultimo.map_or(0.0, |(x, y)| {
+            let d = (gato.0 - x).hypot(gato.1 - y);
+            if d > 20.0 {
+                0.0
+            } else {
+                d / dt.max(1e-6)
+            }
+        });
+        self.ultimo = Some(gato);
+        if !noite {
+            self.cao = Cao::Acordado;
+            return None;
+        }
+        let raio = if escondido || vel < 4.0 {
+            0.0
+        } else if vel > CORRE {
+            OUVE_CORRENDO
+        } else {
+            OUVE_ANDANDO
+        };
+        let barulho = (gato.0 - self.rufus.0).hypot(gato.1 - self.rufus.1) < raio;
+        match self.cao {
+            Cao::Acordado => self.cao = Cao::Dorme,
+            Cao::Dorme => {
+                if barulho {
+                    self.cao = Cao::Ouviu(DESCONFIA);
+                    self.ouvindo = 0.0;
+                    return Some(NaOficina::Ouviu);
+                }
+            }
+            Cao::Ouviu(t) => {
+                self.ouvindo += dt;
+                if barulho && self.ouvindo > 0.8 {
+                    self.cao = Cao::Late(LATINDO);
+                    return Some(NaOficina::Latiu);
+                }
+                self.cao = if t - dt <= 0.0 { Cao::Dorme } else { Cao::Ouviu(t - dt) };
+            }
+            Cao::Late(t) => {
+                self.cao = if t - dt <= 0.0 { Cao::Dorme } else { Cao::Late(t - dt) };
+            }
+        }
+        None
+    }
+}
+
+/// O Rufus (cachorro velho, caramelo, orelha caída): pixels em volta dos
+/// pés, dormindo (deitado) ou de cabeça erguida.
+pub fn rufus_pixels(cao: Cao, relogio: f64) -> Vec<(i32, i32, u32)> {
+    const PELO: u32 = 0xc48a4a;
+    const ESCURO: u32 = 0x8a5a32;
+    const FOCINHO: u32 = 0x3a2c30;
+    let deitado = [
+        "....ee......",
+        "...pppp.....",
+        ".pppppppppp.",
+        "nppppppppppt",
+        ".ppppppppppp",
+    ];
+    let em_pe = [
+        "..ee........",
+        ".pppp.......",
+        "npppp.......",
+        ".ppppppppppt",
+        ".pppppppppp.",
+        ".p..p..p..p.",
+    ];
+    let latindo = matches!(cao, Cao::Late(_)) && (relogio * 6.0).sin() > 0.0;
+    let rows: &[&str] = match cao {
+        Cao::Dorme => &deitado,
+        _ => &em_pe,
+    };
+    let mut px = Vec::new();
+    let h = rows.len() as i32;
+    for (y, r) in rows.iter().enumerate() {
+        for (x, ch) in r.chars().enumerate() {
+            let c = match ch {
+                'p' => PELO,
+                'e' => ESCURO,
+                'n' => FOCINHO,
+                't' => ESCURO,
+                _ => continue,
+            };
+            let dy = if latindo && y < 3 { -1 } else { 0 };
+            px.push((x as i32 - 6, y as i32 - h + dy, c));
+        }
+    }
+    px
 }
 
 // --- As carpinhas da fonte ---------------------------------------------------
@@ -590,11 +809,19 @@ impl Lago {
         px
     }
 
+    /// Uma carpa mordeu a isca: sai da fonte (volta ao entrar de novo).
+    pub fn pesca_uma(&mut self) -> bool {
+        self.carpas.pop().is_some()
+    }
+
     fn pode_agua(&self, x: f64, y: f64) -> bool {
         let (x, y) = (x.round() as i32 - self.x0, y.round() as i32 - self.y0);
         x >= 0 && y >= 0 && x < self.w && y < self.h && self.agua[(y * self.w + x) as usize]
     }
 }
+
+/// Quanto tempo parado na beira até a carpa morder (s).
+pub const PESCA: f64 = 2.5;
 
 /// Quanto dura o pulo da carpa (s).
 const PULO: f64 = 0.7;
