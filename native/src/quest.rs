@@ -8,6 +8,15 @@ use std::collections::BTreeSet;
 /// O gato preto (BMO) entrou para a turma: a pelagem preta aparece no menu.
 pub const PRETO_LIBERADO: &str = "preto_liberado";
 
+/// Ouviu um morador falar das carpinhas da fonte.
+pub const BOATO_FONTE: &str = "boato_fonte";
+
+/// Viu o BMO irritado na beira da fonte, à noite.
+pub const VIU_BMO_FONTE: &str = "viu_bmo_fonte";
+
+/// Ouviu a briga do Ben e da Lou: "vara" e "Otto" entram no dicionário.
+pub const OUVIU_VARA: &str = "ouviu_vara";
+
 /// A pelagem que só existe depois da quest do gato preto.
 pub const COR_PRETO: &str = "preto";
 

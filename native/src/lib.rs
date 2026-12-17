@@ -5,6 +5,7 @@
 
 pub mod activity;
 pub mod ball;
+pub mod bmo;
 pub mod bestiario;
 pub mod brain;
 pub mod casa;

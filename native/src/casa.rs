@@ -2879,6 +2879,13 @@ pub fn render_world(house: &House, look: &Look, out: &mut Vec<u32>) {
         })
         .collect();
     sprites.extend(povo_sprites(house, look.scale));
+    // As carpinhas da fonte (por cima da água, embaixo do chafariz).
+    if let Some(l) = house.lago_aqui() {
+        sprites.push(Sprite {
+            depth: l.depth,
+            px: l.pixels(house.fx_clock),
+        });
+    }
     let blink = house.hit_cool > 0.0 && (house.hit_cool * 14.0) as i64 % 2 == 1;
     let cat = (!blink).then_some(&house.cat);
     if house.place() == crate::torre::TOPO {
@@ -3279,6 +3286,14 @@ pub struct House {
     /// A vida (em meias setas) da última vez que soou: perder ou ganhar
     /// vida fora do passo (tecla de teste, cura do curandeiro) também soa.
     som_meias: Option<i32>,
+    /// O progresso das quests (o app guarda em quest.txt quando muda).
+    pub quest: crate::quest::Quest,
+    /// A quest mudou aqui dentro e o app ainda não salvou.
+    pub quest_mudou: bool,
+    /// A fonte da praça com as carpinhas (só na cidade).
+    pub lago: Option<crate::bmo::Lago>,
+    /// A briga do cais: a próxima fala e quanto falta para ela (s).
+    briga: (usize, f64),
 }
 
 /// Uma centelha de luz no chão: o que sobra de um monstro. Fica boiando
@@ -3515,8 +3530,10 @@ impl House {
             return Some((crate::torre::com_torre(data), w));
         }
         // A cidade ganha as entradas do esgoto (bueiros, alçapão, poço...).
+        // e o pessoal da quest do BMO (com rotina de dia e de noite).
         if data.name == CITY {
-            return Some((crate::esgoto::com_entradas(data), w));
+            let d = crate::esgoto::com_entradas(data);
+            return Some((crate::bmo::com_quest(d), w));
         }
         Some((data, w))
     }
@@ -3606,6 +3623,10 @@ impl House {
             pounce_cool: 0.0,
             chase: false,
             replan: 0.0,
+            quest: Default::default(),
+            quest_mudou: false,
+            lago: None,
+            briga: (0, 0.0),
             #[cfg(feature = "mapas-ao-vivo")]
             watch: _w,
         })
@@ -3998,7 +4019,8 @@ impl House {
         }
         self.enter_at(arrive);
         self.spawn_mobs();
-        self.povo = crate::povo::Povo::do_mapa(&self.room);
+        self.povo = crate::povo::Povo::do_mapa(&self.room, self.noite_aqui());
+        self.lago = crate::bmo::Lago::do_mapa(&self.room);
         self.arrived();
         true
     }
@@ -5043,8 +5065,127 @@ impl House {
             return false;
         };
         let p = &self.povo.gente[i];
-        self.notice = Some((format!("{}: {}", p.nome, p.fala), 4.5));
+        let (id, nome, fala, gato) = (p.id.clone(), p.nome.clone(), p.fala, p.is_gato());
+        let perto_da_fonte = self
+            .lago_aqui()
+            .map_or(false, |l| (l.cx - p.x).hypot(l.cy - p.y) < 260.0);
+        let noite = self.povo.noite;
+        let antes = self.quest.clone();
+        // Gato não entende humano: toda fala de gente sai em ▒▒▒, menos as
+        // palavras que ele já aprendeu.
+        let texto = crate::bmo::fala(&id, noite, perto_da_fonte, &mut self.quest)
+            .unwrap_or_else(|| {
+                if gato {
+                    fala.to_string()
+                } else {
+                    crate::bmo::como_o_gato_ouve(fala, &self.quest)
+                }
+            });
+        if self.quest != antes {
+            self.quest_mudou = true;
+        }
+        self.notice = Some((format!("{nome}: {texto}"), 4.5));
         true
+    }
+
+    /// Liga uma flag da quest (e avisa o app para salvar).
+    pub fn liga(&mut self, flag: &str) {
+        if self.quest.liga(flag) {
+            self.quest_mudou = true;
+        }
+    }
+
+    /// É noite aqui? (Só ao ar livre: dentro de casa e na caverna não.)
+    pub fn noite_aqui(&self) -> bool {
+        self.ao_ar_livre() && crate::tempo::e_noite(crate::tempo::hora())
+    }
+
+    /// A fonte com as carpas, se o gato está no mapa dela.
+    pub fn lago_aqui(&self) -> Option<&crate::bmo::Lago> {
+        self.lago.as_ref().filter(|l| l.mapa == self.room.data.name)
+    }
+
+    /// A quest do BMO a cada passo: o povo troca de turno ao virar dia ou
+    /// noite, as carpas nadam, o BMO bate na água de noite e o Prismo
+    /// ouve a briga do cais.
+    fn step_bmo(&mut self, dt: f64) {
+        let noite = self.noite_aqui();
+        if self.povo.mapa == self.room.data.name && self.povo.noite != noite {
+            self.povo = crate::povo::Povo::do_mapa(&self.room, noite);
+        }
+        let bmo_i = self.povo.gente.iter().position(|p| p.id == "gato_de_rua1");
+        let bmo = bmo_i.map(|i| (self.povo.gente[i].x, self.povo.gente[i].y));
+        let gato = (!self.cat.na_moita).then_some((self.cat.x, self.cat.y));
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        let nome = self.room.data.name;
+        let mut patada = None;
+        if let Some(l) = self.lago.as_mut().filter(|l| l.mapa == nome) {
+            patada = l.step(dt, gato, if noite { bmo } else { None }).map(|p| (p, l.cx));
+        }
+        if let (Some(((bx, by), fx)), Some(i)) = (patada, bmo_i) {
+            // Respingo, o BMO olhando para a água e o "Fssst!".
+            for k in 0..10 {
+                let a = -std::f64::consts::PI * (0.15 + 0.07 * k as f64);
+                let v = crate::rng::rnd_range(40.0, 90.0);
+                self.sparks.push(Spark {
+                    x: bx + (fx - bx).signum() * 10.0,
+                    y: by - 4.0,
+                    vx: a.cos() * v,
+                    vy: a.sin() * v,
+                    life: 0.5,
+                    max: 0.5,
+                    color: if k % 3 == 0 { 0xffffff } else { 0x9fd8ff },
+                });
+            }
+            let b = &mut self.povo.gente[i];
+            b.face = if fx > b.x { 1 } else { -1 };
+            b.pose = crate::povo::Pose::Senta;
+            if (bx - cx).hypot(by - cy) < 110.0 && self.notice.is_none() {
+                self.notice = Some((
+                    "BMO: Fssst! (bate na água, a carpa pula e escapa)".to_string(),
+                    2.8,
+                ));
+            }
+        }
+        if noite {
+            if let Some((bx, by)) = bmo {
+                if self.lago_aqui().is_some() && (bx - cx).hypot(by - cy) < 60.0 {
+                    self.liga(crate::quest::VIU_BMO_FONTE);
+                }
+            }
+        }
+        self.step_briga(dt, noite);
+    }
+
+    /// O Ben e a Lou brigando no cais: parado perto dos dois, o Prismo
+    /// ouve a briga (uma fala a cada pouco, em loop). Escondido também
+    /// ouve.
+    fn step_briga(&mut self, dt: f64, noite: bool) {
+        self.briga.1 -= dt;
+        if noite {
+            return;
+        }
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        let perto = |id: &str| {
+            self.povo
+                .gente
+                .iter()
+                .any(|p| p.id == id && (p.x - cx).hypot(p.y - cy) < 80.0)
+        };
+        if !perto("npc_ben") || !perto("npc_lou") {
+            return;
+        }
+        if self.briga.1 > 0.0 || self.notice.as_ref().map_or(false, |n| n.1 > 0.6) {
+            return;
+        }
+        let (quem, fala) = crate::bmo::BRIGA[self.briga.0 % crate::bmo::BRIGA.len()];
+        self.briga.0 += 1;
+        self.briga.1 = 4.2;
+        let texto = crate::bmo::como_o_gato_ouve(fala, &self.quest);
+        self.notice = Some((format!("{quem}: {texto}"), 3.9));
+        if fala.contains("{vara}") {
+            self.liga(crate::quest::OUVIU_VARA);
+        }
     }
 
     /// Sem vidas: desmaia e acorda em casa, com as vidas cheias.
@@ -5367,6 +5508,7 @@ impl House {
             self.cat.na_moita = self.escondido();
             let visto = (!self.cat.na_moita).then_some((self.cat.x, self.cat.y));
             self.povo.step(&self.room, visto, d);
+            self.step_bmo(d);
             self.check_doors();
             self.da_a_volta();
             self.settle_look(&inp, d);

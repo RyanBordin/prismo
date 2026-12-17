@@ -593,6 +593,31 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
             CREME,
         ),
         "barqueiro" => roupa(p, Lisa, AZUL, Some((Pernas::Calca, MARINHO)), Chapeu, CREME),
+        // Quest do BMO: Ben (ex-marinheiro), a neta Nina, Lou das redes,
+        // Otto das varas e o Guarda Marco da praça.
+        "ben" => {
+            roupa(p, Colete, MARINHO, Some((Pernas::Calca, PETROLEO)), Chapeu, CREME);
+            p.cabelo = Careca;
+            p.cab_c = 0xc8c4b8;
+        }
+        "nina" => {
+            roupa(p, Vestido, ROSADO, None, Nada, CREME);
+            p.cabelo = Franja;
+            p.crianca = true;
+        }
+        "lou" => {
+            roupa(p, Jaqueta, PETROLEO, Some((Pernas::Calca, GASTO)), Lenco, AZUL);
+            p.cabelo = Comprido;
+            p.cab_c = 0xb8b4ac;
+        }
+        "otto" => {
+            roupa(p, Colete, TERRA, Some((Pernas::Calca, GASTO)), Oculos, MARINHO);
+            p.cabelo = Curto;
+        }
+        "marco" => {
+            roupa(p, Jaqueta, MARINHO, Some((Pernas::Calca, MARINHO)), Bone, AZUL);
+            p.cabelo = Curto;
+        }
         "cocheiro" => roupa(p, Jaqueta, TERRA, None, Chapeu, MARINHO),
         "feirante" => {
             let a = d.pick(&[Lenco, Chapeu, Nada, Bolsa]);
@@ -1110,6 +1135,12 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
         "barqueira" => ("Barqueira", "Quando a névoa baixa, nem eu acho o caminho de volta."),
         "morador_brejo" => ("Morador", "Pouca gente vem até aqui. Seja bem-vindo, gatinho."),
         "palhaco" => ("Palhaço", "O circo chegou! Mas o show é só à noite."),
+        // O pessoal da quest do BMO (as falas de verdade vêm de bmo::fala).
+        "ben" => ("Ben", "Quer peixe, gatinho?"),
+        "nina" => ("Nina", "Gato!"),
+        "lou" => ("Lou", "Essas redes não se consertam sozinhas."),
+        "otto" => ("Otto", "Varas de bambu, feitas à mão."),
+        "marco" => ("Guarda Marco", "Circulando, circulando."),
         "pescador" => ("Pescador", "Peixe bom dá no fim da tarde. Quer um?"),
         "barqueiro" => ("Barqueiro", "Um dia levo você rio abaixo, até a praia."),
         "catador" => ("Catador", "O que é lixo pra eles é tesouro pra mim."),
@@ -1211,10 +1242,54 @@ fn jeito_npc(papel: &str) -> Jeito {
         | "guarda_lirios" | "secretaria" | "velho_da_luneta" | "mendigo_sabe_tudo" | "pescador"
         | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" | "aguadeiro"
         | "tecela" | "oleira" | "guarda_caravana" | "peixeira" | "rendeira" | "salva_vidas"
-        | "erveira" | "mendigo_cozinheira" | "mendigo_musico" | "mendigo_contador" => Jeito::Fixo,
+        | "erveira" | "mendigo_cozinheira" | "mendigo_musico" | "mendigo_contador" | "ben"
+        | "lou" | "otto" => Jeito::Fixo,
         "correio" | "menino_de_rua" | "catador" | "crianca_rica" | "jardineiro" | "garcom"
         | "contrabandista" | "aprendiz" => Jeito::Andarilho,
         _ => Jeito::Calmo,
+    }
+}
+
+/// Quem continua na rua de noite (o resto vai para casa dormir).
+fn fica_de_noite(papel: &str) -> bool {
+    let base = papel.trim_end_matches(|c: char| c.is_ascii_digit());
+    matches!(
+        base,
+        "guarda_portao"
+            | "guarda_prefeitura"
+            | "guarda_lirios"
+            | "guarda_caravana"
+            | "taverna"
+            | "garcom"
+            | "palhaco"
+            | "velho_da_luneta"
+            | "cartomante"
+            | "contrabandista"
+            | "catador"
+    ) || base.starts_with("mendigo")
+}
+
+/// O ponto vale agora? `nome@dia` só de dia, `nome@noite` só de noite; o
+/// ponto sem `@` que tem um `@noite` com o mesmo nome é só de dia. De
+/// noite, NPC sem rotina própria só fica na rua se `fica_de_noite`.
+/// Devolve o nome sem o `@`.
+fn vale_agora<'a>(n: &'a str, pts: &[(&str, i32, i32)], noite: bool) -> Option<&'a str> {
+    if let Some((nome, quando)) = n.split_once('@') {
+        return match quando {
+            "dia" => (!noite).then_some(nome),
+            "noite" => noite.then_some(nome),
+            _ => Some(nome),
+        };
+    }
+    if !noite {
+        return Some(n);
+    }
+    if pts.iter().any(|p| p.0.strip_suffix("@noite") == Some(n)) {
+        return None;
+    }
+    match n.strip_prefix("npc_") {
+        Some(papel) if !fica_de_noite(papel) => None,
+        _ => Some(n),
     }
 }
 
@@ -1229,7 +1304,7 @@ fn gato(nome: &str) -> (&'static str, [u32; 3], JeitoGato) {
     const AMARELO: [u32; 3] = [0xf2b84b; 3];
     const MARROM: [u32; 3] = [0x8a6248; 3];
     match nome {
-        "de_rua1" => ("Chefe do bando", PRETO, JeitoGato::Passeador),
+        "de_rua1" => ("BMO", PRETO, JeitoGato::Passeador),
         "de_rua2" => ("Gato de rua", CINZA, JeitoGato::Bando(0)),
         "de_rua3" => ("Gato de rua", MARROM, JeitoGato::Bando(0)),
         "de_rua4" => ("Gato de rua", TRICOLOR, JeitoGato::Bando(0)),
@@ -1618,18 +1693,27 @@ impl Pessoa {
 #[derive(Default)]
 pub struct Povo {
     pub gente: Vec<Pessoa>,
+    /// Foi montado com a gente da noite?
+    pub noite: bool,
+    /// O mapa de onde veio ("" se não veio de mapa nenhum).
+    pub mapa: &'static str,
 }
 
 impl Povo {
     /// Gente dos pontos `npc_*` e `gato_*` do mapa, mais os passantes (só
-    /// em mapa que tem NPC). O gato secreto não aparece (ainda).
-    pub fn do_mapa(room: &Room) -> Povo {
+    /// em mapa que tem NPC e só de dia). O gato secreto não aparece
+    /// (ainda). `noite`: quem tem rotina vai para o lugar da noite, o bando
+    /// dorme e quase todo mundo vai para casa.
+    pub fn do_mapa(room: &Room, noite: bool) -> Povo {
         let pal = paleta_do(room.data.name);
         let mut gente: Vec<Pessoa> = Vec::new();
         let pts = room.data.points;
         let mut chefe: Option<usize> = None;
         let mut bando: Vec<usize> = Vec::new();
         for &(n, x, y) in pts {
+            let Some(n) = vale_agora(n, pts, noite) else {
+                continue;
+            };
             let Some((x, y)) = livre_perto(room, x as f64, y as f64, 60.0) else {
                 continue;
             };
@@ -1687,6 +1771,20 @@ impl Povo {
             if chefe.is_none() {
                 gente[i].raio = 110.0;
             }
+            // De noite o bando dorme na Baixada (o chefe vai para a fonte).
+            if noite {
+                if let Tipo::Gato { jeito, .. } = &mut gente[i].tipo {
+                    *jeito = JeitoGato::Dorminhoco;
+                }
+                gente[i].raio = 0.0;
+                gente[i].pose = Pose::Dorme;
+            }
+        }
+        // O BMO de noite fica rondando a beira da fonte.
+        if noite {
+            if let Some(c) = chefe {
+                gente[c].raio = 40.0;
+            }
         }
         // Passantes: nascem perto dos pontos da cidade (npc, gato, bicho).
         let lugares: Vec<(f64, f64)> = pts
@@ -1696,7 +1794,7 @@ impl Povo {
             })
             .map(|p| (p.1 as f64, p.2 as f64))
             .collect();
-        if gente.iter().any(|p| !p.is_gato()) && !lugares.is_empty() {
+        if !noite && gente.iter().any(|p| !p.is_gato()) && !lugares.is_empty() {
             let (quantos, falas) = passantes_do(room.data.name);
             for k in 0..quantos {
                 let id = format!("passante{}", k + 1);
@@ -1725,7 +1823,11 @@ impl Povo {
                 ));
             }
         }
-        Povo { gente }
+        Povo {
+            gente,
+            noite,
+            mapa: room.data.name,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
