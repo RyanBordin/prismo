@@ -290,6 +290,12 @@ fn load_quest() -> crate::quest::Quest {
         .unwrap_or_default()
 }
 
+fn save_quest(q: &crate::quest::Quest) {
+    if let Some(p) = quest_path() {
+        let _ = std::fs::write(p, q.to_text());
+    }
+}
+
 /// A aventura salva (mapa e ponto onde o gato parou).
 fn save_path() -> Option<PathBuf> {
     os::data_dir().map(|d| d.join("aventura.txt"))
@@ -1388,6 +1394,7 @@ impl App {
         h.save = save_path()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| crate::casa::Save::from_text(&t));
+        h.quest = self.quest.clone();
         self.casa = self.os.casa_create(h.room.data.w, h.room.data.h, self.dpi);
         self.house = Some(h);
         if self.casa.is_none() {
@@ -1445,6 +1452,12 @@ impl App {
         // Menu do Esc e editor: o quarto fica parado.
         let elapsed = if self.ui.paused() { 0.0 } else { elapsed };
         h.step(elapsed, inp);
+        // Pista nova da quest: guarda no quest.txt.
+        if h.quest_mudou {
+            h.quest_mudou = false;
+            self.quest = h.quest.clone();
+            save_quest(&self.quest);
+        }
         // Bolinha rolando ou o gato brincando também pedem o ritmo rápido.
         let walking = h.cat.walking()
             || h.cam_moving()
