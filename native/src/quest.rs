@@ -8,8 +8,10 @@ use std::collections::BTreeSet;
 /// O gato preto (BMO) entrou para a turma: a pelagem preta aparece no menu.
 pub const PRETO_LIBERADO: &str = "preto_liberado";
 
-/// A pelagem que só existe depois da quest do gato preto.
-pub const COR_PRETO: &str = "preto";
+/// A pelagem que só existe depois da quest do gato preto. Com as 7 cores do
+/// arco-íris o BMO é anil, bem escuro (quase preto): o nome da quest e da
+/// flag ficam.
+pub const COR_PRETO: &str = "anil";
 
 /// Raio em volta do Prismo (px do mapa) em que um humano acordado impede de
 /// virar o gato preto: 7,5 tiles de 16 px, quase 2 s andando.
@@ -67,13 +69,13 @@ mod tests {
     #[test]
     fn ida_e_volta_do_arquivo() {
         let mut q = Quest::default();
-        assert!(!q.cor_liberada("preto"));
+        assert!(!q.cor_liberada(COR_PRETO));
         assert!(q.cor_liberada("laranja"));
         assert!(q.liga(PRETO_LIBERADO));
         assert!(!q.liga(PRETO_LIBERADO));
         let q2 = Quest::from_text(&q.to_text());
         assert_eq!(q, q2);
-        assert!(q2.cor_liberada("preto"));
+        assert!(q2.cor_liberada(COR_PRETO));
     }
 
     #[test]

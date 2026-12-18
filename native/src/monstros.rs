@@ -318,7 +318,7 @@ impl Kind {
 
     /// Nome de mostrar (o do bestiário).
     pub fn titulo(self) -> &'static str {
-        ARTES[self.idx()].nome
+        artes()[self.idx()].nome
     }
 
     /// Vida cheia, em golpes de espada.

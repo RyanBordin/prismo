@@ -63,17 +63,34 @@ impl Default for Config {
 }
 
 /// Pelagens: id, nome no menu e a cor na skin simples. Todas existem nas
-/// duas skins.
-pub const COLORS: [(&str, &str, u32); 8] = [
+/// duas skins. São as 7 cores do arco-íris, na ordem dele (decisão do Ryan,
+/// 18/12): o 7 é o número do jogo (7 gatos, 7 vidas, a gema de 7 lados).
+pub const COLORS: [(&str, &str, u32); 7] = [
+    ("vermelho", "Vermelho", 0xd9534a),
     ("laranja", "Laranja", 0xe8893f),
-    ("cinza", "Cinza", 0x8c95a3),
-    ("preto", "Preto", 0x2a2c4e),
-    ("branco", "Branco", 0xfbf7ee),
-    ("tricolor", "Tricolor", 0xfbf7ee),
     ("amarelo", "Amarelo", 0xf2b84b),
-    ("roxo", "Roxo", 0xa06ad8),
-    ("creme", "Creme", 0xe7c48e),
+    ("verde", "Verde", 0x6cbf6a),
+    ("azul", "Azul", 0x5b9be0),
+    ("anil", "Anil", 0x34397e),
+    ("violeta", "Violeta", 0xa06ad8),
 ];
+
+/// A pelagem de quem nunca escolheu (e de um save com cor que não existe).
+pub const COR_PADRAO: &str = "laranja";
+
+/// As pelagens de antes do arco-íris (8 gatos) viram a cor nova que ficou
+/// com a mesma classe. A tricolor (arqueiro) saiu: vira o laranja.
+pub fn cor_nova(cor: &str) -> &str {
+    match cor {
+        "cinza" => "azul",
+        "preto" => "anil",
+        "branco" => "verde",
+        "creme" => "vermelho",
+        "roxo" => "violeta",
+        "tricolor" => "laranja",
+        c => c,
+    }
+}
 
 pub const SKINS: [(&str, &str); 2] = [("simples", "Simples"), ("detalhada", "Detalhada")];
 
@@ -84,25 +101,25 @@ impl Config {
         COLORS
             .iter()
             .find(|c| c.0 == self.color)
+            .or_else(|| COLORS.iter().find(|c| c.0 == COR_PADRAO))
             .unwrap_or(&COLORS[0])
             .2
     }
 
-    /// Paleta da skin simples: fundo e as duas manchas (só a tricolor tem).
+    /// Paleta da skin simples: fundo e as duas manchas (hoje nenhuma
+    /// pelagem tem mancha: as três são a mesma cor).
     pub fn simple_pal(&self) -> [u32; 3] {
-        if self.color == "tricolor" {
-            [0xfbf7ee, 0x2e2a2c, 0xb5652a]
-        } else {
-            let c = self.rgb();
-            [c, c, c]
-        }
+        let c = self.rgb();
+        [c, c, c]
     }
 
     pub fn parse(text: &str) -> Config {
         let mut c = Config::default();
         for (k, v) in parse_flat(text) {
             match (k.as_str(), v) {
-                ("color", Val::Str(s)) if COLORS.iter().any(|c| c.0 == s) => c.color = s,
+                ("color", Val::Str(s)) if COLORS.iter().any(|c| c.0 == cor_nova(&s)) => {
+                    c.color = cor_nova(&s).into()
+                }
                 ("scale", Val::Num(n)) if (1.0..=12.0).contains(&n) => c.scale = n as u32,
                 ("climb", Val::Bool(b)) => c.climb = b,
                 ("hideFullscreen", Val::Bool(b)) => c.hide_fullscreen = b,
@@ -241,7 +258,8 @@ mod tests {
         assert_eq!(
             c,
             Config {
-                color: "cinza".into(),
+                // O cinza (mago) de antes do arco-íris virou o azul.
+                color: "azul".into(),
                 scale: 5,
                 climb: false,
                 hide_fullscreen: true,
@@ -261,13 +279,32 @@ mod tests {
     }
 
     #[test]
+    fn pelagens_antigas_viram_as_do_arco_iris() {
+        for (velha, nova) in [
+            ("cinza", "azul"),
+            ("preto", "anil"),
+            ("branco", "verde"),
+            ("creme", "vermelho"),
+            ("roxo", "violeta"),
+            ("tricolor", "laranja"),
+            ("laranja", "laranja"),
+            ("amarelo", "amarelo"),
+        ] {
+            let c = Config::parse(&format!("{{\"color\": \"{velha}\"}}"));
+            assert_eq!(c.color, nova, "{velha}");
+        }
+        assert_eq!(Config::parse("{\"color\": \"rosa\"}").color, COR_PADRAO);
+        assert_eq!(COLORS.len(), 7);
+    }
+
+    #[test]
     fn ida_e_volta() {
         let c = Config {
             lock_display: Some(123456789),
             energy: 3,
             energy_auto: false,
             skin: "simples".into(),
-            color: "tricolor".into(),
+            color: "anil".into(),
             shelves: vec![(100, 800), (-1500, 320)],
             name: "Prisma Gatão".into(),
             house_full: true,
@@ -283,7 +320,7 @@ mod tests {
     fn lixo_vira_padrao() {
         assert_eq!(Config::parse("nada"), Config::default());
         assert_eq!(
-            Config::parse("{\"energy\": 99, \"color\": \"verde\", \"skin\": \"enorme\"}"),
+            Config::parse("{\"energy\": 99, \"color\": \"rosa\", \"skin\": \"enorme\"}"),
             Config::default()
         );
     }

@@ -118,14 +118,18 @@ direito e F). Troque a pelagem em **Prismo**, no menu.
 
 | Pelagem | Classe | Arma (esquerdo) | Defesa (direito) | Habilidade (F) |
 | --- | --- | --- | --- | --- |
-| Laranja | Guerreiro | Espada com combo de 3 | Escudo | Arco (e é o único que rola) |
-| Cinza | Mago | Faísca arcana | Escudo de runas | Chuva de estrelas |
-| Preto | Assassino | Garras | Passo sombrio | Sumir na sombra |
-| Branco | Curandeiro | Cajado | Bolha | Bênção (o único que se cura) |
-| Creme | Tanque | Maça | Escudão | Modo pãozinho |
-| Tricolor | Arqueiro | Flecha (segure para carregar) | Salto com armadilha | Chuva de flechas |
+| Vermelho | Tanque | Maça | Escudão | Modo pãozinho |
+| Laranja | Guerreiro | Espada com combo de 3 | Escudo | Arco |
 | Amarelo | Relâmpago | Faísca que pula | Escudo estático | Corrida trovão |
-| Roxo | Bruxo | Chicote de sombra | Casulo | Gatinhos fantasmas |
+| Verde | Curandeiro | Cajado | Bolha | Bênção (o único que se cura) |
+| Azul | Mago | Faísca arcana | Escudo de runas | Chuva de estrelas |
+| Anil | Assassino (o BMO, liberado na quest) | Garras | Passo sombrio | Sumir na sombra |
+| Violeta | Bruxo | Chicote de sombra | Casulo | Gatinhos fantasmas |
+
+São 7 pelagens, as cores do arco-íris: o 7 é o número do jogo (7 gatos e a
+gema da vida começa com 7 lados). Um save com uma pelagem antiga vira a nova
+da mesma classe (cinza → azul, preto → anil, branco → verde, creme →
+vermelho, roxo → violeta, tricolor → laranja).
 
 ## Como brincar com ele
 
@@ -216,7 +220,7 @@ teclado ele só sabe *quando* você usou, nunca quais teclas.
   fazer isso agora.
 - **Chamar o gato até o mouse**: ele cai do alto, bem onde está o ponteiro.
   Útil se ele sumir atrás de alguma coisa.
-- **Cor**: laranja, preto, cinza, branco ou creme.
+- **Cor**: as 7 do arco-íris (vermelho, laranja, amarelo, verde, azul, anil e violeta).
 - **Tamanho**: pequeno, médio, grande ou enorme.
 - **Subir nas janelas**: liga ou desliga os pulos em cima das janelas.
 - **Esconder com app em tela cheia** (Windows): some enquanto você assiste a
@@ -305,8 +309,9 @@ art de gatos com licença de uso. Os desenhos do pacote **não ficam no
 repositório**: coloque a pasta dele em `cats_clipart/cats/` (ou aponte
 `PRISMO_PACK` para ela) antes do `cargo build`, e o `build.rs` monta os
 quadros de todas as animações dentro do exe. Sem a pasta, o exe sai só com a
-skin Simples. As cores (Laranja, Cinza, Preto, Branco, Tricolor, Amarelo,
-Roxo e Creme) existem nas duas skins.
+skin Simples. As 7 cores (Vermelho, Laranja, Amarelo, Verde, Azul, Anil e
+Violeta) existem nas duas skins: na Detalhada, as que o pacote não tem saem
+do laranja e do roxo com outro matiz (`recolor` no `pack_build.rs`).
 
 Para comparar o consumo com a versão Electron:
 

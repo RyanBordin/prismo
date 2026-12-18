@@ -32,20 +32,23 @@ fn passa(h: &mut House, s: f64) {
 #[test]
 fn cada_pelagem_tem_sua_classe() {
     assert_eq!(Classe::da_cor("laranja"), Classe::Guerreiro);
-    assert_eq!(Classe::da_cor("cinza"), Classe::Mago);
-    assert_eq!(Classe::da_cor("preto"), Classe::Assassino);
-    assert_eq!(Classe::da_cor("branco"), Classe::Curandeiro);
-    assert_eq!(Classe::da_cor("creme"), Classe::Tanque);
-    assert_eq!(Classe::da_cor("tricolor"), Classe::Arqueiro);
+    assert_eq!(Classe::da_cor("vermelho"), Classe::Tanque);
     assert_eq!(Classe::da_cor("amarelo"), Classe::Relampago);
-    assert_eq!(Classe::da_cor("roxo"), Classe::Bruxo);
+    assert_eq!(Classe::da_cor("verde"), Classe::Curandeiro);
+    assert_eq!(Classe::da_cor("azul"), Classe::Mago);
+    assert_eq!(Classe::da_cor("anil"), Classe::Assassino);
+    assert_eq!(Classe::da_cor("violeta"), Classe::Bruxo);
     // Toda pelagem do menu vira uma classe diferente.
     let mut vistas: Vec<Classe> = prismo::config::COLORS
         .iter()
         .map(|c| Classe::da_cor(c.0))
         .collect();
     vistas.dedup();
-    assert_eq!(vistas.len(), 8);
+    assert_eq!(vistas.len(), 7);
+    // E o caminho de volta: a cor de cada classe é a do menu.
+    for c in classes::TODAS {
+        assert_eq!(Classe::da_cor(c.cor()), c);
+    }
     for c in classes::TODAS {
         assert!(c.rola(), "{c:?}");
     }
@@ -248,60 +251,6 @@ fn tanque_casca_e_paozinho() {
 }
 
 #[test]
-fn arqueiro_carrega_a_flecha_e_deixa_armadilha() {
-    let Some(mut h) = casa_com(Classe::Arqueiro) else {
-        return;
-    };
-    // Clique rápido: flecha leve.
-    h.step(
-        0.01,
-        &Input {
-            attack: true,
-            attack_held: true,
-            look: Some((60.0, 0.0)),
-            ..Default::default()
-        },
-    );
-    h.step(0.01, &Input::default());
-    assert_eq!(h.arrows.len(), 1);
-    assert_eq!(h.arrows[0].dano, classes::FLECHA_LEVE);
-    // Segurando 1 s: flecha carregada que atravessa.
-    passa(&mut h, 0.5);
-    let held = Input {
-        attack_held: true,
-        look: Some((60.0, 0.0)),
-        ..Default::default()
-    };
-    h.step(
-        0.01,
-        &Input {
-            attack: true,
-            ..held
-        },
-    );
-    for _ in 0..110 {
-        h.step(0.01, &held);
-    }
-    h.step(0.01, &Input::default());
-    let a = h.arrows.last().unwrap();
-    assert_eq!(a.dano, classes::FLECHA_CARREGADA);
-    assert!(a.fura);
-    // Direito: pula para trás e deixa a armadilha.
-    let x0 = h.cat.x;
-    h.step(
-        0.01,
-        &Input {
-            guard: true,
-            look: Some((60.0, 0.0)),
-            ..Default::default()
-        },
-    );
-    assert_eq!(h.fx.armadilhas.len(), 1);
-    passa(&mut h, 0.4);
-    assert!(x0 - h.cat.x > 30.0, "pulou só {}", x0 - h.cat.x);
-}
-
-#[test]
 fn relampago_pula_entre_monstros_e_corre_como_trovao() {
     let Some(mut h) = casa_com(Classe::Relampago) else {
         return;
@@ -415,11 +364,6 @@ fn classes_filme() {
                 5 => Input {
                     attack: true,
                     attack_held: true,
-                    look,
-                    ..Default::default()
-                },
-                6..=30 => Input {
-                    attack_held: c == Classe::Arqueiro,
                     look,
                     ..Default::default()
                 },
