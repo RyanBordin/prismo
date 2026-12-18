@@ -74,7 +74,7 @@ pub struct PadInput {
     /// Combate: X bate (ou atira mirando), B segura o escudo, gatilho
     /// esquerdo mira (o analógico direito aponta).
     pub attack: bool,
-    /// Segurando o botão de bater (o arqueiro carrega a flecha).
+    /// Segurando o botão de bater.
     pub attack_held: bool,
     pub guard: bool,
     pub aim: bool,

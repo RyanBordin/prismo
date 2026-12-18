@@ -1153,15 +1153,13 @@ pub struct Cat {
     pub def_cool: f64,
     /// Tempo segurando uma defesa que tem limite (runas, bolha, estático).
     pub def_on: f64,
-    /// Arqueiro: carregando a flecha (segundos segurando).
-    pub charge: Option<f64>,
     /// Última direção para onde o jogador mandou andar (ou bateu), de
     /// tamanho 1: sem mira nenhuma, o golpe sai para lá.
     last_dir: (f64, f64),
     /// Botões no quadro anterior (para ver o aperto).
     prev_aim: bool,
     prev_guard: bool,
-    /// Disparada curta (passo sombrio, salto, corrida trovão): tempo que
+    /// Disparada curta (passo sombrio, corrida trovão): tempo que
     /// falta, duração, direção, velocidade, invencível no começo, e qual.
     pub dash: f64,
     pub dash_len: f64,
@@ -1242,7 +1240,6 @@ const LOOK_REACH: f64 = 1.25;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dash {
     Passo,
-    Salto,
     Trovao,
 }
 
@@ -1251,10 +1248,6 @@ pub enum Dash {
 pub enum Pedido {
     /// Chuva de estrelas do mago nesse ponto.
     Estrelas(f64, f64),
-    /// Chuva de flechas do arqueiro nesse ponto.
-    ChuvaFlechas(f64, f64),
-    /// Armadilha do arqueiro nesse ponto.
-    Armadilha(f64, f64),
     /// Bênção do curandeiro (cura e empurra).
     Bencao,
     /// O pãozinho do creme começou (provoca) e acabou (onda de choque).
@@ -1343,7 +1336,7 @@ pub struct Input {
     /// a frente ou para onde anda).
     pub aim: bool,
     pub aim_dir: Option<(f64, f64)>,
-    /// Segurando o botão de bater (o arqueiro carrega a flecha).
+    /// Segurando o botão de bater.
     pub attack_held: bool,
     /// Para onde o mouse aponta, relativo ao gato (o gato olha para lá e
     /// bate para lá); com o controle (`pad`), a direção do analógico.
@@ -1480,7 +1473,6 @@ impl Cat {
             f_cool: 0.0,
             def_cool: 0.0,
             def_on: 0.0,
-            charge: None,
             last_dir: (1.0, 0.0),
             prev_aim: false,
             prev_guard: false,
@@ -1512,7 +1504,6 @@ impl Cat {
         self.f_cool = 0.0;
         self.def_cool = 0.0;
         self.def_on = 0.0;
-        self.charge = None;
         self.invis = 0.0;
         self.shadow_strike = false;
         self.crit_next = false;
@@ -1893,39 +1884,9 @@ impl Cat {
             }
             return;
         }
-        // Arqueiro: segurando o clique, carrega; soltando, atira.
-        if let Some(c) = self.charge {
-            let d = self.aim_toward(inp, mag);
-            if d.0.abs() > 0.2 {
-                self.face = d.0.signum() as i32;
-            }
-            self.aiming = Some(d);
-            self.brake(room, dt);
-            if inp.attack_held {
-                self.charge = Some(c + dt);
-                return;
-            }
-            let full = c >= classes::CARGA_TEMPO;
-            let dano = if full {
-                classes::FLECHA_CARREGADA
-            } else {
-                classes::FLECHA_LEVE
-            };
-            self.fire(d, dano, full, false);
-            self.charge = None;
-            self.aiming = None;
-            self.shot_cool = SHOT_COOL;
-            return;
-        }
         self.aiming = None;
         if inp.attack {
             match self.classe {
-                Classe::Arqueiro if self.shot_cool <= 0.0 => {
-                    self.ready(room);
-                    self.charge = Some(0.0);
-                    self.aiming = Some(self.aim_toward(inp, mag));
-                    return;
-                }
                 Classe::Mago if self.shot_cool <= 0.0 => {
                     self.ready(room);
                     let d = self.aim_toward(inp, mag);
@@ -1937,7 +1898,7 @@ impl Cat {
                     self.brake(room, dt);
                     return;
                 }
-                Classe::Mago | Classe::Arqueiro => {}
+                Classe::Mago => {}
                 _ if self.atk_cool <= 0.0 => {
                     // Logo depois de um golpe, emenda o próximo do combo.
                     let next = if self.combo_window > 0.0 && self.combo < 2 && self.arma().combo {
@@ -2035,7 +1996,6 @@ impl Cat {
         self.roll = 0.0;
         self.dash = 0.0;
         self.pao = 0.0;
-        self.charge = None;
         self.aiming = None;
         self.looking = false;
         self.path.clear();
@@ -2406,7 +2366,7 @@ impl Cat {
         self.dash_speed = dist / time;
         self.dash_inv = inv;
         self.swing = self.swing.wrapping_add(1);
-        if kind != Dash::Salto && dir.0.abs() > 0.2 {
+        if dir.0.abs() > 0.2 {
             self.face = dir.0.signum() as i32;
         }
     }
@@ -2457,11 +2417,6 @@ impl Cat {
                 self.vy = 0.0;
                 self.pedidos.push(Pedido::Provocar);
             }
-            Classe::Arqueiro => {
-                self.ready(room);
-                self.pedidos.push(Pedido::ChuvaFlechas(tx, ty));
-                self.shot = 0.3;
-            }
             Classe::Relampago => {
                 let d = self.aim_toward(inp, mag);
                 self.start_dash(
@@ -2506,25 +2461,6 @@ impl Cat {
                     );
                     self.def_cool = classes::PASSO_RECARGA;
                     self.pedidos.push(Pedido::Esquiva);
-                    return true;
-                }
-                false
-            }
-            Classe::Arqueiro => {
-                if g_press && self.def_cool <= 0.0 {
-                    // Pula para trás (longe do mouse) e deixa a armadilha.
-                    let d = self.aim_toward(inp, mag);
-                    self.pedidos.push(Pedido::Armadilha(self.x, self.y));
-                    self.start_dash(
-                        room,
-                        Dash::Salto,
-                        (-d.0, -d.1),
-                        classes::SALTO_DIST,
-                        classes::SALTO_TEMPO,
-                        0.15,
-                    );
-                    self.def_cool = classes::SALTO_RECARGA;
-                    self.face_look(inp);
                     return true;
                 }
                 false
@@ -2716,9 +2652,6 @@ impl Cat {
             return "loaf";
         }
         if self.dash > 0.0 {
-            if self.dash_kind == Dash::Salto {
-                return "r_roll3";
-            }
             let i = ((self.dash_len - self.dash) / self.dash_len * 6.0) as usize;
             return RUN[i.min(5)];
         }
@@ -3317,12 +3250,10 @@ pub struct Masmorra {
 /// O que as habilidades das classes deixam no mapa.
 #[derive(Clone, Debug, Default)]
 pub struct Efeitos {
-    /// Chuvas (estrelas do mago, flechas do arqueiro).
+    /// Chuvas de estrelas do mago.
     pub chuvas: Vec<Chuva>,
     /// Estrelas caindo agora (x, y no chão, altura).
     pub estrelas: Vec<(f64, f64, f64)>,
-    /// Armadilhas do arqueiro (x, y, vida).
-    pub armadilhas: Vec<(f64, f64, f64)>,
     /// Gatinhos fantasmas do bruxo.
     pub fantasmas: Vec<Fantasma>,
     /// Rastro de raio (x, y, vida) e raios entre monstros (de, para, vida).
@@ -3704,7 +3635,6 @@ impl House {
         c.running = false;
         c.guarding = false;
         c.aiming = None;
-        c.charge = None;
         c.path.clear();
         c.trans.clear();
         c.set_act(Act::Sit);
@@ -4798,14 +4728,6 @@ impl House {
                 a.fura,
                 a.magia,
             );
-            let dano = if !magia
-                && self.cat.classe == Classe::Arqueiro
-                && crate::rng::chance(classes::SORTE)
-            {
-                dano * 2.0
-            } else {
-                dano
-            };
             if self.strike(i, dano, fx, fy, 130.0, false) {
                 if magia {
                     let (mx, my) = (self.mobs[i].x, self.mobs[i].y);
@@ -4835,20 +4757,6 @@ impl House {
                     }
                 }
             }
-        }
-        // Armadilhas: prendem quem pisar.
-        let mut caught = Vec::new();
-        self.fx.armadilhas.retain(|&(x, y, _)| {
-            if let Some(i) = self.mobs.iter().position(|m| {
-                m.alive() && m.stun <= 0.0 && (m.x - x).abs() < 10.0 && (m.y - y).abs() < 8.0
-            }) {
-                caught.push(i);
-                return false;
-            }
-            true
-        });
-        for i in caught {
-            self.mobs[i].prender(classes::ARMADILHA_PRENDE);
         }
         self.arrows.retain(|a| a.life > 0.0 || a.stuck > 0.0);
         if self.manual {
@@ -5260,8 +5168,7 @@ impl House {
             let luta = c.atk > 0.0
                 || c.shot > 0.0
                 || c.guarding
-                || c.aiming.is_some()
-                || c.charge.is_some();
+                || c.aiming.is_some();
             let (cx, cy) = (c.x, c.y);
             let ameaca = self.mobs.iter().any(|m| {
                 m.alive()
@@ -6030,17 +5937,6 @@ impl House {
                     dano: classes::ESTRELAS_DANO,
                     estrelas: true,
                 }),
-                Pedido::ChuvaFlechas(x, y) => self.fx.chuvas.push(Chuva {
-                    x,
-                    y,
-                    r: classes::CHUVA_RAIO,
-                    t: classes::CHUVA_TEMPO,
-                    tick: 0.0,
-                    every: 0.5,
-                    dano: classes::CHUVA_DANO,
-                    estrelas: false,
-                }),
-                Pedido::Armadilha(x, y) => self.fx.armadilhas.push((x, y, 20.0)),
                 Pedido::Bencao => {
                     // Recupera uma vida inteira e empurra quem está perto.
                     self.hud.lives = (self.hud.lives + 1).min(MAX_LIVES);
@@ -6209,10 +6105,6 @@ impl House {
             o.3 -= dt;
         }
         self.fx.ondas.retain(|o| o.3 > 0.0);
-        for a in &mut self.fx.armadilhas {
-            a.2 -= dt;
-        }
-        self.fx.armadilhas.retain(|a| a.2 > 0.0);
     }
 
     /// Liga ou desliga o controle. Soltando, ele volta a viver sozinho.
@@ -6276,12 +6168,14 @@ impl House {
 // --- Gema (vida e recarga) -------------------------------------------------
 //
 // Uma gema facetada no canto de baixo à esquerda, sempre na tela, na cor da
-// pelagem. Cada vida é um lado: hexágono, pentágono, losango, triângulo. Meia
-// vida solta uma lasca que pisca. Quanto menos vida, mais cinza. A borda é a
-// recarga da habilidade do F: vai acendendo em volta e, quando fecha, brilha
-// nas cores da luz.
+// pelagem. Cada vida é um lado: heptágono, hexágono, pentágono, losango,
+// triângulo. Meia vida solta uma lasca que pisca. Quanto menos vida, mais
+// cinza. A borda é a recarga da habilidade do F: vai acendendo em volta e,
+// quando fecha, brilha nas cores da luz.
 
-pub const MAX_LIVES: u8 = 4;
+/// 5 vidas: a gema começa com 7 lados (vidas + 2: heptágono, hexágono,
+/// pentágono, losango e triângulo). O 7 é o número do jogo (Ryan, 18/12).
+pub const MAX_LIVES: u8 = 5;
 /// Raio da gema, em pixels da HUD (cada um vale HUD_PX pixels do mapa).
 pub const GEMA_RAIO: f64 = 9.0;
 /// Tamanho do pixel da HUD em pixels do mapa (o mesmo do gato) quando a
@@ -6293,7 +6187,10 @@ pub const HUD_BASE: f64 = 288.0;
 /// Segundos depois do último golpe ou ameaça até a gema sumir.
 pub const GEMA_SOME: f64 = 3.0;
 /// Cores da luz (o brilho quando a habilidade fica pronta).
-const LUZ: [u32; 4] = [0xff5a4e, 0xffd24a, 0x5fe08a, 0x5aa8ff];
+/// As 7 do arco-íris, como os gatos.
+const LUZ: [u32; 7] = [
+    0xff5a4e, 0xff9a3c, 0xffd24a, 0x5fe08a, 0x5aa8ff, 0x6a6cf0, 0xb47cff,
+];
 const ESCURO: u32 = 0x1a1622;
 
 #[derive(Clone, Copy, Debug)]
@@ -6791,7 +6688,7 @@ fn mix(a: u32, b: u32, k: f64) -> u32 {
 
 /// A cor da gema com `lives` vidas: cheia = cor viva, 1 vida = cinza escuro.
 pub fn cinzento(cor: u32, lives: u8) -> u32 {
-    let m = [0.0, 0.0, 0.2, 0.5, 1.0][lives.min(4) as usize];
+    let m = [0.0, 0.0, 0.15, 0.35, 0.6, 1.0][lives.min(MAX_LIVES) as usize];
     let c = rgb(cor);
     let l = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) * 0.7 + 18.0;
     hex([l + (c[0] - l) * m, l + (c[1] - l) * m, l + (c[2] - l) * m])
@@ -7187,7 +7084,7 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
         // atravessa a gema.
         let fade = 1.0 - dr / 0.6;
         for (i, &(a, b, _)) in edges.iter().enumerate() {
-            p.line(a.0, a.1, b.0, b.1, LUZ[(i + (dr * 20.0) as usize) & 3], fade);
+            p.line(a.0, a.1, b.0, b.1, LUZ[(i + (dr * 20.0) as usize) % LUZ.len()], fade);
         }
         let sx = c0.0 - r + dr / 0.6 * 2.0 * r * 1.4;
         let ri = r as i32;
@@ -7569,18 +7466,6 @@ fn render_efeitos(house: &House, put: &mut impl FnMut(i32, i32, u32, f64)) {
             f(x + ang.cos() * r, y + ang.sin() * r * 0.7, c, a);
         }
     }
-    for a in &fx.armadilhas {
-        // Arapuca: quadradinho marrom com dentes claros.
-        let (x, y) = (a.0 - 3.0, a.1 - 2.0);
-        for i in 0..4 {
-            px2(
-                x + i as f64 * 2.0,
-                y,
-                if i % 2 == 0 { 0x6b3d1c } else { 0xdfe6ee },
-                0.9,
-            );
-        }
-    }
     for ch in &fx.chuvas {
         let c = if ch.estrelas { 0xfff1a8 } else { 0xcaa472 };
         ring(ch.x, ch.y, ch.r, c, 0.45, 5.0, &mut px2);
@@ -7693,26 +7578,6 @@ fn render_efeitos(house: &House, put: &mut impl FnMut(i32, i32, u32, f64)) {
                     px2(cx + ang.cos() * r, cy - 10.0 + ang.sin() * r, col, 0.65);
                 }
             }
-        }
-    }
-    if let Some(ch) = c.charge {
-        // Arco carregando: a barrinha enche; cheia, pisca.
-        let f = (ch / classes::CARGA_TEMPO).min(1.0);
-        let full = f >= 1.0 && (t * 10.0) as i32 % 2 == 0;
-        for k in 0..8 {
-            let on = (k as f64) < f * 8.0;
-            put(
-                (cx - 8.0) as i32 + k * 2,
-                (cy - 34.0) as i32,
-                if full {
-                    0xffffff
-                } else if on {
-                    0xffd34d
-                } else {
-                    0x333333
-                },
-                0.85,
-            );
         }
     }
     let y = (cy - 31.0) as i32;

@@ -27,8 +27,8 @@ O Prismo dentro do jogo, o gatinho simples da tela e os gatos de Rivera.
   largura e na última linha**. Pode aumentar o canvas, mas mantenha o gato
   centrado e apoiado na última linha (os quadros `*_edge` têm 4 linhas abaixo
   do chão, para o rabo pendurado na borda da janela).
-- O corpo do gato é uma silhueta pintada com a cor da pelagem escolhida (as
-  manchas da tricolor são automáticas). Por isso **qualquer cor vira corpo**,
+- O corpo do gato é uma silhueta pintada com a cor da pelagem escolhida.
+  Por isso **qualquer cor vira corpo**,
   menos as cores das armas e coisas abaixo, que aparecem do jeito que estão:
 
 | Cor       | O que é                              |

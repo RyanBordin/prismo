@@ -11,31 +11,28 @@ pub enum Classe {
     /// Laranja: espada (combo de 3), escudo e arco no F. O único que rola.
     #[default]
     Guerreiro,
-    /// Cinza: faísca arcana, escudo de runas e chuva de estrelas.
+    /// Azul (era o cinza): faísca arcana, escudo de runas e chuva de estrelas.
     Mago,
-    /// Preto: garras, passo sombrio e sumir na sombra.
+    /// Anil (era o preto; o BMO): garras, passo sombrio e sumir na sombra.
     Assassino,
-    /// Branco: cajado, bolha e bênção (o único que se cura sozinho).
+    /// Verde (era o branco): cajado, bolha e bênção (o único que se cura sozinho).
     Curandeiro,
-    /// Creme: maça, escudão e modo pãozinho.
+    /// Vermelho (era o creme): maça, escudão e modo pãozinho.
     Tanque,
-    /// Tricolor: flecha (carrega segurando), salto com armadilha e chuva de
-    /// flechas.
-    Arqueiro,
     /// Amarelo: faísca que pula, escudo estático e corrida trovão.
     Relampago,
-    /// Roxo: chicote de sombra, casulo e gatinhos fantasmas.
+    /// Violeta (era o roxo): chicote de sombra, casulo e gatinhos fantasmas.
     Bruxo,
 }
 
-pub const TODAS: [Classe; 8] = [
+/// Na ordem do arco-íris (a mesma do menu de pelagens).
+pub const TODAS: [Classe; 7] = [
+    Classe::Tanque,
     Classe::Guerreiro,
+    Classe::Relampago,
+    Classe::Curandeiro,
     Classe::Mago,
     Classe::Assassino,
-    Classe::Curandeiro,
-    Classe::Tanque,
-    Classe::Arqueiro,
-    Classe::Relampago,
     Classe::Bruxo,
 ];
 
@@ -160,13 +157,12 @@ impl Classe {
     /// A classe de cada pelagem (o id da cor no menu).
     pub fn da_cor(cor: &str) -> Classe {
         match cor {
-            "cinza" => Classe::Mago,
-            "preto" => Classe::Assassino,
-            "branco" => Classe::Curandeiro,
-            "creme" => Classe::Tanque,
-            "tricolor" => Classe::Arqueiro,
+            "vermelho" => Classe::Tanque,
             "amarelo" => Classe::Relampago,
-            "roxo" => Classe::Bruxo,
+            "verde" => Classe::Curandeiro,
+            "azul" => Classe::Mago,
+            "anil" => Classe::Assassino,
+            "violeta" => Classe::Bruxo,
             _ => Classe::Guerreiro,
         }
     }
@@ -175,13 +171,12 @@ impl Classe {
     pub fn cor(self) -> &'static str {
         match self {
             Classe::Guerreiro => "laranja",
-            Classe::Mago => "cinza",
-            Classe::Assassino => "preto",
-            Classe::Curandeiro => "branco",
-            Classe::Tanque => "creme",
-            Classe::Arqueiro => "tricolor",
+            Classe::Mago => "azul",
+            Classe::Assassino => "anil",
+            Classe::Curandeiro => "verde",
+            Classe::Tanque => "vermelho",
             Classe::Relampago => "amarelo",
-            Classe::Bruxo => "roxo",
+            Classe::Bruxo => "violeta",
         }
     }
 
@@ -201,7 +196,6 @@ impl Classe {
             Classe::Assassino => "Assassino",
             Classe::Curandeiro => "Curandeiro",
             Classe::Tanque => "Tanque",
-            Classe::Arqueiro => "Arqueiro",
             Classe::Relampago => "Relâmpago",
             Classe::Bruxo => "Bruxo",
         }
@@ -215,7 +209,6 @@ impl Classe {
             Classe::Assassino => ["Garradas", "Passo sombrio", "Sumir na sombra"],
             Classe::Curandeiro => ["Cajadada", "Bolha", "Bênção"],
             Classe::Tanque => ["Maça", "Escudão", "Modo pãozinho"],
-            Classe::Arqueiro => ["Flecha", "Salto e armadilha", "Chuva de flechas"],
             Classe::Relampago => ["Faísca", "Escudo estático", "Corrida trovão"],
             Classe::Bruxo => [
                 "Chicote de sombra",
@@ -239,8 +232,7 @@ impl Classe {
         }
     }
 
-    /// A arma de corpo a corpo do clique esquerdo (o mago e o arqueiro
-    /// atiram).
+    /// A arma de corpo a corpo do clique esquerdo (o mago atira).
     pub fn arma(self) -> Option<&'static Arma> {
         match self {
             Classe::Guerreiro => Some(&ESPADA),
@@ -249,7 +241,7 @@ impl Classe {
             Classe::Tanque => Some(&MACA),
             Classe::Relampago => Some(&FAISCA),
             Classe::Bruxo => Some(&CHICOTE),
-            Classe::Mago | Classe::Arqueiro => None,
+            Classe::Mago => None,
         }
     }
 
@@ -261,7 +253,6 @@ impl Classe {
             Classe::Assassino => 14.0,
             Classe::Curandeiro => 25.0,
             Classe::Tanque => 14.0,
-            Classe::Arqueiro => 15.0,
             Classe::Relampago => 7.0,
             Classe::Bruxo => 18.0,
         }
@@ -279,11 +270,10 @@ impl Classe {
     }
 
     /// Mostra as armas desenhadas no quadro (escudo e arco do laranja; o
-    /// arco do tricolor; o escudão do creme).
+    /// escudão do vermelho).
     pub fn mostra_equipamento(self, frame: &str) -> bool {
         match self {
             Classe::Guerreiro => true,
-            Classe::Arqueiro => frame == "r_aim" || frame == "r_shoot",
             Classe::Tanque => frame == "r_guard",
             _ => false,
         }
@@ -325,19 +315,6 @@ pub const PAO_ONDA_RAIO: f64 = 50.0;
 pub const PAO_ONDA_DANO: f64 = 5.0;
 pub const CASCA_MAX: u8 = 2;
 pub const CASCA_VOLTA: f64 = 10.0;
-
-/// Arqueiro.
-pub const FLECHA_LEVE: f64 = 2.0;
-pub const FLECHA_CARREGADA: f64 = 7.0;
-pub const CARGA_TEMPO: f64 = 1.0;
-pub const SALTO_DIST: f64 = 70.0;
-pub const SALTO_TEMPO: f64 = 0.25;
-pub const SALTO_RECARGA: f64 = 3.0;
-pub const ARMADILHA_PRENDE: f64 = 2.0;
-pub const CHUVA_RAIO: f64 = 50.0;
-pub const CHUVA_DANO: f64 = 2.0;
-pub const CHUVA_TEMPO: f64 = 5.0;
-pub const SORTE: f64 = 0.15;
 
 /// Relâmpago.
 pub const PULO_RAIO: f64 = 60.0;

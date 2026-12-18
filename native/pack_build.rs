@@ -429,44 +429,49 @@ fn derive(id: &'static str, mut pal: Vec<u32>, poses: &HashMap<&str, Grid>) -> C
     Coat { id, pal, frames: f }
 }
 
-/// Tricolor: o gato branco com manchas pretas e marrons.
-fn patched(white: &Coat, id: &'static str) -> Coat {
-    let mut pal = white.pal.clone();
-    let black = pal.len() as u8;
-    pal.push(0x3a2c2e);
-    let brown = pal.len() as u8;
-    pal.push(0xc8702e);
-    let main = 1u8;
-    let frames = white
-        .frames
-        .iter()
-        .map(|(n, g)| {
-            let mut o = g.clone();
-            let (w, h) = (g.w as f64, g.h as f64);
-            for y in 0..g.h {
-                for x in 0..g.w {
-                    if g.get(x, y) != Some(main) {
-                        continue;
-                    }
-                    let (fx, fy) = (x as f64 / w, y as f64 / h);
-                    let a = (fx - 0.3).powi(2) + (fy - 0.45).powi(2) * 0.6;
-                    let b = (fx - 0.72).powi(2) * 1.2 + (fy - 0.2).powi(2);
-                    let c = (fx - 0.08).powi(2) + (fy - 0.1).powi(2);
-                    if a < 0.04 || c < 0.02 {
-                        o.set(x, y, Some(black));
-                    } else if b < 0.03 {
-                        o.set(x, y, Some(brown));
-                    }
-                }
-            }
-            (n.clone(), o)
-        })
-        .collect();
-    Coat { id, pal, frames }
+fn hsl(c: u32) -> (f64, f64, f64) {
+    let r = (c >> 16 & 255) as f64 / 255.0;
+    let g = (c >> 8 & 255) as f64 / 255.0;
+    let b = (c & 255) as f64 / 255.0;
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (mx + mn) / 2.0;
+    if mx - mn < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = mx - mn;
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if mx == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if mx == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+    (h, s, l)
 }
 
-fn lighten(c: Coat, id: &'static str, t: f64) -> Coat {
-    let pal = c
+fn from_hsl(h: f64, s: f64, l: f64) -> u32 {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h.rem_euclid(360.0) / 60.0) as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let ch = |v: f64| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u32;
+    ch(r) << 16 | ch(g) << 8 | ch(b)
+}
+
+/// Uma pelagem do arco-íris feita de outra do pacote: as cores do pelo
+/// (as de matiz perto da do pelo da base) vão para o matiz `hue`, com a
+/// luz multiplicada por `luz`. Contorno, olhos e nariz ficam.
+fn recolor(base: &Coat, id: &'static str, hue: f64, luz: f64) -> Coat {
+    let main = hsl(base.pal.get(1).copied().unwrap_or(0x808080)).0;
+    let pal = base
         .pal
         .iter()
         .enumerate()
@@ -474,14 +479,19 @@ fn lighten(c: Coat, id: &'static str, t: f64) -> Coat {
             if i == 0 {
                 return p; // contorno fica
             }
-            let ch = |s: u32| {
-                let v = (p >> s & 255) as f64;
-                ((v + (255.0 - v) * t) as u32) << s
-            };
-            ch(16) | ch(8) | ch(0)
+            let (h, s, l) = hsl(p);
+            let perto = ((h - main + 540.0).rem_euclid(360.0) - 180.0).abs() < 40.0;
+            if s < 0.12 || !perto {
+                return p;
+            }
+            from_hsl(hue, s, (l * luz).clamp(0.0, 1.0))
         })
         .collect();
-    Coat { id, pal, ..c }
+    Coat {
+        id,
+        pal,
+        frames: base.frames.clone(),
+    }
 }
 
 /// Quantas linhas do quadro ficam abaixo do chão. O pacote é desenhado
@@ -506,7 +516,7 @@ pub fn generate(dir: &Path, out: &Path) {
         ("black", "preto"),
         ("white", "branco"),
         ("yellow", "amarelo"),
-        ("purple", "roxo"),
+        ("purple", "violeta"),
     ];
     let mut ok = true;
     for (file, id) in colors {
@@ -538,20 +548,19 @@ pub fn generate(dir: &Path, out: &Path) {
         coats.clear();
         emotes.clear();
     } else {
-        let white = coats.iter().find(|c| c.id == "branco").unwrap();
-        let tri = patched(white, "tricolor");
-        coats.push(tri);
-        let yellow = coats.iter().find(|c| c.id == "amarelo").unwrap();
-        let creme = lighten(
-            Coat {
-                id: "creme",
-                pal: yellow.pal.clone(),
-                frames: yellow.frames.clone(),
-            },
-            "creme",
-            0.35,
-        );
-        coats.push(creme);
+        // As 7 cores do arco-íris (Ryan, 18/12). O pacote tem laranja,
+        // amarelo e roxo (o violeta); as outras saem do laranja e do roxo
+        // com outro matiz. Cinza, preto e branco só servem de base e saem.
+        let laranja = coats.iter().find(|c| c.id == "laranja").unwrap();
+        let violeta = coats.iter().find(|c| c.id == "violeta").unwrap();
+        let novas = [
+            recolor(laranja, "vermelho", 4.0, 0.92),
+            recolor(laranja, "verde", 118.0, 0.9),
+            recolor(laranja, "azul", 212.0, 0.95),
+            recolor(violeta, "anil", 236.0, 0.62),
+        ];
+        coats.retain(|c| matches!(c.id, "laranja" | "amarelo" | "violeta"));
+        coats.extend(novas);
     }
     let mut s = String::new();
     s.push_str("// Gerado pelo build.rs a partir de cats_clipart. Não editar.\n");
